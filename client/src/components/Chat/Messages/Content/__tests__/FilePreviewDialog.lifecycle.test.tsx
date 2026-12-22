@@ -14,6 +14,7 @@ const mockRetry = jest.fn();
 const mockRevoke = jest.fn();
 const mockTriggerDownload = jest.fn();
 const mockUseFilePreview = jest.fn();
+const mockRenderBlob = jest.fn();
 
 jest.mock('@librechat/chat/components', () => ({
   ...jest.requireActual('@librechat/chat/components'),
@@ -49,6 +50,9 @@ jest.mock('~/data-provider', () => ({
   }),
   useFilePreviewBlob: (_user: string, _file: string, shareId?: string) => ({
     refetch: shareId ? mockSharedPreview : mockOwnedPreview,
+  }),
+  useFileRenderBlob: (_file: string) => ({
+    refetch: mockRenderBlob,
   }),
   useSharedFileDownload: (_share: string, _file: string, purpose?: string) => ({
     refetch: purpose === 'preview' ? mockSharedPreview : mockDownload,
@@ -107,6 +111,7 @@ describe('FilePreviewDialog lifecycle', () => {
     mockPreviewError = false;
     mockOwnedPreview.mockResolvedValue({});
     mockSharedPreview.mockResolvedValue({});
+    mockRenderBlob.mockResolvedValue({});
     mockDownload.mockResolvedValue({ data: 'blob:original' });
   });
 
@@ -181,5 +186,46 @@ describe('FilePreviewDialog lifecycle', () => {
     view.rerender(<FilePreviewDialog {...props} deliveryPath="text" />);
     expect(mockUseFilePreview).toHaveBeenLastCalledWith('f1', { enabled: true }, 'public-share');
     expect(screen.getByText('extracted document')).toBeInTheDocument();
+  });
+
+  it('renders a docx through the document renderer and shows the PDF iframe', async () => {
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = jest.fn(() => 'blob:rendered');
+    URL.revokeObjectURL = jest.fn();
+    try {
+      mockRenderBlob.mockResolvedValue({ data: new Blob(['%PDF-1.4']) });
+      const docxProps = {
+        ...props,
+        fileName: 'contract.docx',
+        fileType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      };
+      const view = render(<FilePreviewDialog {...docxProps} />);
+      await waitFor(() =>
+        expect(screen.getByTitle('com_ui_preview: contract.docx')).toHaveAttribute(
+          'src',
+          'blob:rendered',
+        ),
+      );
+      expect(mockRenderBlob).toHaveBeenCalledTimes(1);
+      expect(mockOwnedPreview).not.toHaveBeenCalled();
+      expect(screen.queryByText('com_ui_preview_unavailable')).toBeNull();
+      view.unmount();
+    } finally {
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+    }
+  });
+
+  it('keeps the unavailable fallback for office types the renderer does not support', async () => {
+    const xlsxProps = {
+      ...props,
+      fileName: 'sheet.xlsx',
+      fileType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    };
+    render(<FilePreviewDialog {...xlsxProps} />);
+    await waitFor(() => expect(screen.getByText('com_ui_preview_unavailable')).toBeInTheDocument());
+    expect(mockRenderBlob).not.toHaveBeenCalled();
+    expect(mockOwnedPreview).not.toHaveBeenCalled();
   });
 });

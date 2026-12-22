@@ -1,5 +1,5 @@
-import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
+import { createServer } from 'node:http';
 import { Tools } from 'librechat-data-provider';
 import {
   buildDocumentRenderContext,
@@ -7,6 +7,7 @@ import {
   createDocumentRenderTool,
   openAuthorizedRenderFile,
   renderPublishedDocument,
+  renderStoredFileToPdf,
 } from './render';
 import { createDocumentRenderRegistry } from './renderSchema';
 
@@ -672,5 +673,58 @@ describe('buildDocumentRenderContext', () => {
     expect(context).not.toContain('../bad');
     expect(context).not.toContain('bad-name');
     expect(buildDocumentRenderContext([])).toBe('');
+  });
+});
+
+
+describe('renderStoredFileToPdf', () => {
+  const file = { filename: 'contract.docx', type: docx };
+  const openStream = () => Promise.resolve(input());
+
+  it('returns 503 when rendering is not configured', async () => {
+    const result = await renderStoredFileToPdf({ file, config: null, openStream, fetch: jest.fn() });
+    expect(result).toEqual({ ok: false, status: 503, error: 'Document rendering is not configured' });
+    const disabled = await renderStoredFileToPdf({
+      file,
+      config: { ...config, enabled: false },
+      openStream,
+      fetch: jest.fn(),
+    });
+    expect(disabled).toMatchObject({ ok: false, status: 503 });
+  });
+
+  it('returns 415 for non-office files without opening a stream', async () => {
+    const stream = jest.fn(async () => input());
+    const result = await renderStoredFileToPdf({
+      file: { filename: 'notes.txt', type: 'text/plain' },
+      config,
+      openStream: stream,
+      fetch: jest.fn(),
+    });
+    expect(result).toEqual({ ok: false, status: 415, error: 'File type is not renderable' });
+    expect(stream).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 when the file content stream is unavailable', async () => {
+    const result = await renderStoredFileToPdf({
+      file,
+      config,
+      openStream: async () => null,
+      fetch: jest.fn(),
+    });
+    expect(result).toEqual({ ok: false, status: 404, error: 'File content is unavailable' });
+  });
+
+  it('maps renderer failures to safe statuses', async () => {
+    const failing = jest.fn(async () => new Response('private upstream detail', { status: 500 }));
+    const result = await renderStoredFileToPdf({ file, config, openStream, fetch: failing });
+    expect(result).toEqual({ ok: false, status: 502, error: 'Document rendering failed' });
+    expect(JSON.stringify(result)).not.toContain('private upstream detail');
+  });
+
+  it('returns the rendered PDF on success', async () => {
+    const { fetch } = setup();
+    const result = await renderStoredFileToPdf({ file, config, openStream, fetch });
+    expect(result).toEqual({ ok: true, pdf });
   });
 });

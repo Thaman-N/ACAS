@@ -1,4 +1,4 @@
-import { getPreviewKind } from './preview';
+import { getPreviewKind, isRenderableOfficeFile } from './preview';
 
 /**
  * Preview-kind contract. Regression: a bare `mime.includes('xml')` check matched
@@ -29,5 +29,27 @@ describe('getPreviewKind', () => {
     expect(getPreviewKind('a.md', undefined, 'local')).toBe('text');
     expect(getPreviewKind('a.docx', undefined, 'local')).toBe(false);
     expect(getPreviewKind('a.bin', 'application/octet-stream', 'local')).toBe(false);
+  });
+});
+
+describe('isRenderableOfficeFile', () => {
+  const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+  it('accepts docx and pptx with their exact mime types', () => {
+    expect(isRenderableOfficeFile('a.docx', DOCX)).toBe(true);
+    expect(isRenderableOfficeFile('deck.pptx', PPTX)).toBe(true);
+    expect(isRenderableOfficeFile('a.docx', `${DOCX}; charset=binary`)).toBe(true);
+  });
+
+  it('rejects mismatched mime, unsupported office formats, and non-office files', () => {
+    expect(isRenderableOfficeFile('a.docx', PPTX)).toBe(false);
+    expect(isRenderableOfficeFile('a.pptx', DOCX)).toBe(false);
+    expect(isRenderableOfficeFile('sheet.xlsx', XLSX)).toBe(false);
+    expect(isRenderableOfficeFile('a.docx')).toBe(false);
+    expect(isRenderableOfficeFile('a.docx', 'application/octet-stream')).toBe(false);
+    expect(isRenderableOfficeFile('notes.txt', 'text/plain')).toBe(false);
+    expect(isRenderableOfficeFile('a.pdf', 'application/pdf')).toBe(false);
   });
 });

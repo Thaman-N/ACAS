@@ -1216,6 +1216,15 @@ export const getFileDownload = async (userId: string, file_id: string): Promise<
   });
 };
 
+export const getFileRender = async (file_id: string): Promise<AxiosResponse> => {
+  return request.getResponse(`${endpoints.files()}/render/${file_id}`, {
+    responseType: 'blob',
+    headers: {
+      Accept: 'application/pdf',
+    },
+  });
+};
+
 export const getFileDownloadURL = async (
   userId: string,
   file_id: string,

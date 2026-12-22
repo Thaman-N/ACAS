@@ -1669,4 +1669,116 @@ describe('File Routes - Delete with Agent Access', () => {
       expect(getStrategyFunctions).not.toHaveBeenCalled();
     });
   });
+
+  describe('GET /files/render/:file_id', () => {
+    const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    const PDF_BYTES = Buffer.from('%PDF-1.4 fake pdf body %%EOF');
+    const DOCX_BYTES = Buffer.concat([Buffer.from('PK\x03\x04'), Buffer.alloc(64, 1)]);
+    let realFetch;
+
+    beforeEach(() => {
+      realFetch = globalThis.fetch;
+      requestConfig.documentRendering = {
+        enabled: true,
+        baseUrl: 'http://renderer:3000',
+        timeoutMs: 5000,
+        maxFileBytes: 1048576,
+      };
+    });
+
+    afterEach(() => {
+      globalThis.fetch = realFetch;
+    });
+
+    const createDocx = async (overrides = {}) => {
+      const renderFileId = uuidv4();
+      await createFile({
+        user: otherUserId,
+        file_id: renderFileId,
+        filename: 'contract.docx',
+        filepath: '/uploads/contract.docx',
+        bytes: DOCX_BYTES.length,
+        type: DOCX,
+        ...overrides,
+      });
+      return renderFileId;
+    };
+
+    it('renders an owned docx to PDF through the configured renderer', async () => {
+      const renderFileId = await createDocx();
+      const getDownloadStream = jest.fn().mockResolvedValue(Readable.from([DOCX_BYTES]));
+      getStrategyFunctions.mockReturnValue({ getDownloadStream });
+      const fetchMock = jest.fn().mockResolvedValue(
+        new Response(PDF_BYTES, { headers: { 'content-type': 'application/pdf' } }),
+      );
+      globalThis.fetch = fetchMock;
+
+      const response = await request(app).get(`/files/render/${renderFileId}`);
+
+      expect(response.status).toBe(200);
+      expect(response.headers['content-type']).toContain('application/pdf');
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.body.equals(PDF_BYTES)).toBe(true);
+      expect(fetchMock).toHaveBeenCalledWith(
+        'http://renderer:3000/forms/libreoffice/convert',
+        expect.objectContaining({ method: 'POST' }),
+      );
+    });
+
+    it('rejects non-renderable file types with 415 before contacting the renderer', async () => {
+      const txtFileId = uuidv4();
+      await createFile({
+        user: otherUserId,
+        file_id: txtFileId,
+        filename: 'notes.txt',
+        filepath: '/uploads/notes.txt',
+        bytes: 100,
+        type: 'text/plain',
+      });
+      const fetchMock = jest.fn();
+      globalThis.fetch = fetchMock;
+
+      const response = await request(app).get(`/files/render/${txtFileId}`);
+
+      expect(response.status).toBe(415);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('returns 503 when document rendering is not configured', async () => {
+      requestConfig.documentRendering = undefined;
+      const renderFileId = await createDocx();
+      const fetchMock = jest.fn();
+      globalThis.fetch = fetchMock;
+
+      const response = await request(app).get(`/files/render/${renderFileId}`);
+
+      expect(response.status).toBe(503);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('denies access to another user\'s file', async () => {
+      const renderFileId = await createDocx({ user: authorId });
+      const fetchMock = jest.fn();
+      globalThis.fetch = fetchMock;
+
+      const response = await request(app).get(`/files/render/${renderFileId}`);
+
+      expect(response.status).toBe(403);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('maps renderer failure to 502 with a generic message', async () => {
+      const renderFileId = await createDocx();
+      const getDownloadStream = jest.fn().mockResolvedValue(Readable.from([DOCX_BYTES]));
+      getStrategyFunctions.mockReturnValue({ getDownloadStream });
+      globalThis.fetch = jest
+        .fn()
+        .mockResolvedValue(new Response('boom', { status: 500 }));
+
+      const response = await request(app).get(`/files/render/${renderFileId}`);
+
+      expect(response.status).toBe(502);
+      expect(response.body).toEqual({ error: 'Document rendering failed' });
+    });
+  });
 });

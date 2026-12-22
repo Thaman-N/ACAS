@@ -467,3 +467,62 @@ export async function convertOfficeDocument({
     }
   }
 }
+
+export type RenderStoredFileResult =
+  | { ok: true; pdf: Buffer }
+  | { ok: false; status: number; error: string };
+
+/**
+ * Renders an already-authorized stored Office file (docx/pptx) to PDF via the
+ * configured renderer. Used by the files render route, whose fileAccess
+ * middleware has already made the ACL decision identical to download; this
+ * helper only validates configuration/input and maps renderer failures to safe
+ * HTTP statuses. Diagnostics stay server-side; callers receive generic messages.
+ */
+export async function renderStoredFileToPdf({
+  file,
+  config,
+  openStream,
+  fetch,
+  signal,
+}: {
+  file: { filename: string; type?: string };
+  config?: (DocumentRenderConfig & { enabled?: boolean }) | null;
+  openStream: () => Promise<Readable | null>;
+  fetch: (url: string, init: RequestInit) => Promise<Response>;
+  signal?: AbortSignal;
+}): Promise<RenderStoredFileResult> {
+  if (!config || config.enabled === false) {
+    return { ok: false, status: 503, error: 'Document rendering is not configured' };
+  }
+  const mimeType = (file.type ?? '').split(';', 1)[0].trim().toLowerCase();
+  if (!isOfficeDocument(file.filename, mimeType)) {
+    return { ok: false, status: 415, error: 'File type is not renderable' };
+  }
+  const input = await openStream();
+  if (!input) {
+    return { ok: false, status: 404, error: 'File content is unavailable' };
+  }
+  const result = await convertOfficeDocument({
+    config,
+    input,
+    filename: file.filename,
+    mimeType,
+    fetch,
+    signal,
+  });
+  if (!result.ok) {
+    const status =
+      result.error === 'not_configured'
+        ? 503
+        : result.error === 'invalid_input'
+          ? 400
+          : result.error === 'timeout'
+            ? 504
+            : result.error === 'cancelled'
+              ? 499
+              : 502;
+    return { ok: false, status, error: 'Document rendering failed' };
+  }
+  return { ok: true, pdf: result.pdf };
+}

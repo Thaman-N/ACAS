@@ -13,6 +13,7 @@ import {
 import {
   getFileExtension,
   getPreviewKind,
+  isRenderableOfficeFile,
   isExtractedTextPreviewLoading,
   shouldUseExtractedTextPreview,
   shouldUseSharedFileDownload,
@@ -21,6 +22,7 @@ import type { TFile } from 'librechat-data-provider';
 import {
   useFilePreview,
   useFilePreviewBlob,
+  useFileRenderBlob,
   useFileDownload,
   useSharedFileDownload,
 } from '~/data-provider';
@@ -133,6 +135,7 @@ export default function FilePreviewDialog({
   const { refetch: downloadOwned } = useFileDownload(user?.id ?? '', fileId, { direct: false });
   const { refetch: downloadShared } = useSharedFileDownload(shareId, fileId);
   const { refetch: previewFile } = useFilePreviewBlob(user?.id, fileId, shareId);
+  const { refetch: renderFile } = useFileRenderBlob(fileId);
   // A shared viewer must stay inside the share-scoped authorization boundary;
   // citation and retrieval previews do not carry a rewritten filepath signal.
   const useShared = shouldUseSharedFileDownload(shareId, fileId);
@@ -145,6 +148,10 @@ export default function FilePreviewDialog({
   const [isCopied, setIsCopied] = useState(false);
 
   const previewKind = showExtractedText ? false : getPreviewKind(fileName, fileType, fileSource);
+  /* Office files without a native preview kind are rendered to PDF server-side
+   * (same renderer as the render_document tool) and shown in the PDF iframe. */
+  const canRender =
+    !previewKind && !showExtractedText && !!fileId && isRenderableOfficeFile(fileName, fileType);
   const downloadFilename = getDownloadFilename(fileName, fileId, fileSource);
   const displayedText = showExtractedText ? (extractedPreview?.text ?? null) : fileContent;
   const isLoading =
@@ -169,14 +176,14 @@ export default function FilePreviewDialog({
     setFileBlobUrl(null);
     setPreviewError(false);
     setLoading(false);
-    if (!open || !fileId || !previewKind) {
+    if (!open || !fileId || (!previewKind && !canRender)) {
       return;
     }
 
     setLoading(true);
     const load = async () => {
       try {
-        const { data: blob } = await previewFile();
+        const { data: blob } = canRender ? await renderFile() : await previewFile();
         if (!blob) {
           throw new Error('Preview download unavailable');
         }
@@ -209,7 +216,7 @@ export default function FilePreviewDialog({
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [open, fileId, previewKind, previewFile, shareId, user?.id]);
+  }, [open, fileId, previewKind, canRender, previewFile, renderFile, shareId, user?.id]);
 
   const handleDownload = useCallback(async () => {
     if (!fileId) {
@@ -336,7 +343,7 @@ export default function FilePreviewDialog({
               </div>
             </>
           )}
-          {!previewKind && !showExtractedText && !isLoading && (
+          {!previewKind && !canRender && !showExtractedText && !isLoading && (
             <div className="bg-surface-secondary flex h-32 items-center justify-center rounded-lg">
               <span className="text-text-secondary text-sm">
                 {localize('com_ui_preview_unavailable')}

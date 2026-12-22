@@ -24,6 +24,8 @@ const {
   resolveAssistantToolPermissions,
   resolveDownloadPath,
   pipeToResponse,
+  renderStoredFileToPdf,
+  getDirectDispatcher,
 } = require('@librechat/api');
 const {
   isUUID,
@@ -529,6 +531,47 @@ router.get('/:file_id/preview', fileAccess, async (req, res) => {
     return res
       .status(500)
       .json({ error: 'Internal Server Error', message: 'Failed to fetch preview status' });
+  }
+});
+
+/**
+ * Renders an authorized Office file (docx/pptx) to PDF via the configured
+ * renderer. ACL is identical to download (fileAccess middleware); the renderer
+ * only ever receives bytes of a file the caller can already download.
+ *
+ * @route GET /files/render/:file_id
+ */
+router.get('/render/:file_id', fileAccess, async (req, res) => {
+  try {
+    const file = req.fileAccess.file;
+    const { getDownloadStream } = getStrategyFunctions(file.source);
+    const result = await renderStoredFileToPdf({
+      file,
+      config: req.config?.documentRendering,
+      openStream: async () => {
+        if (!getDownloadStream) {
+          return null;
+        }
+        return getDownloadStream(req, resolveDownloadPath(file));
+      },
+      fetch: (url, init) => fetch(url, { ...init, dispatcher: getDirectDispatcher() }),
+    });
+    if (!result.ok) {
+      logger.warn(`[/files/render] ${file.file_id}: ${result.status} ${result.error}`);
+      return res.status(result.status).json({ error: result.error });
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      getContentDisposition(`${cleanFileName(file.filename)}.pdf`, 'inline'),
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(200).send(result.pdf);
+  } catch (error) {
+    logger.error('[/files/render] Error rendering file:', error);
+    return res
+      .status(500)
+      .json({ error: 'Internal Server Error', message: 'Failed to render file' });
   }
 });
 

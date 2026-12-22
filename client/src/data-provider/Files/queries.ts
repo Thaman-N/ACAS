@@ -204,6 +204,20 @@ export const useFilePreviewBlob = (
     { enabled: false, retry: false, cacheTime: 0 },
   );
 
+/** Rendered-PDF blob for office files, via the authenticated render endpoint. */
+export const useFileRenderBlob = (fileId?: string): QueryObserverResult<Blob> =>
+  useQuery(
+    [QueryKeys.fileDownload, 'renderBlob', fileId],
+    async () => {
+      if (!fileId) {
+        throw new Error('Preview identity unavailable');
+      }
+      const response = await dataService.getFileRender(fileId);
+      return response.data;
+    },
+    { enabled: false, retry: false, cacheTime: 0 },
+  );
+
 export const useCodeOutputDownload = (url = ''): QueryObserverResult<string> => {
   return useQuery(
     [QueryKeys.fileDownload, url],

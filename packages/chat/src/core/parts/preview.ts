@@ -95,3 +95,19 @@ export function getPreviewKind(
   }
   return getPreviewKindByMime(fileType) || getPreviewKindByExtension(fileName);
 }
+
+const OFFICE_RENDER_MIMES: Readonly<Record<string, string>> = {
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+};
+
+/**
+ * Mirrors the server's isOfficeDocument (packages/api/src/tools/render.ts):
+ * only docx/pptx with the exact mime are renderable through the document
+ * renderer. Keep the two lists in sync.
+ */
+export function isRenderableOfficeFile(fileName: string, fileType?: string): boolean {
+  const ext = getFileExtension(fileName);
+  const mime = (fileType ?? '').split(';', 1)[0].trim().toLowerCase();
+  return (ext === 'docx' || ext === 'pptx') && OFFICE_RENDER_MIMES[ext] === mime;
+}

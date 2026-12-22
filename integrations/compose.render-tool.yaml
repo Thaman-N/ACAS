@@ -15,8 +15,11 @@ services:
     # acas-librechat:local (sha256:f3572f12588666cdfeb9475bd4e12cf75fdba28e908b2f7e44a34fb42455961b).
     # Preview mime fix on top: OOXML mimes (docx/xlsx/pptx) no longer match the
     # text preview via the 'xml' substring in 'openxmlformats' (binary-as-text mojibake).
-    # Rollback: acas-librechat:cite-ordinal-uniqueness-20261222T101032Z (sha e5da4149d04e), then the chain below.
-    image: acas-librechat:preview-mime-fix-20261222T112442Z
+    # Office-render preview on top: GET /api/files/render/:file_id renders stored
+    # docx/pptx to PDF via the Gotenberg renderer (same ACL as download); the preview
+    # dialog shows the rendered PDF in the same iframe PDFs use.
+    # Rollback: acas-librechat:preview-mime-fix-20261222T112442Z (sha 0288b1303319), then the chain below.
+    image: acas-librechat:office-render-preview-20261222T113957Z
     pull_policy: never
     networks:
       - default
