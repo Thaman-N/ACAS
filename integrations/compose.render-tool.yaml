@@ -4,14 +4,16 @@
 # Roll back by omitting this overlay: compose.acas.yaml keeps the pinned prebuilt API.
 services:
   api:
-    # Cross-turn citation RESOLUTION fix (2026-12-22, Option B: conversation-unique server
-    # ordinals stamped into artifacts + conversation-wide frontend resolution map;
-    # includes binding fix + Part B + Part C instructions).
-    # Rollback chain: acas-librechat:cite-cross-turn-fix-20261222T091807Z (sha d7766b7c96a6),
+    # Citation ordinal-uniqueness fix (2026-12-22: ONE shared tracker per request —
+    # loadTools runs multiple times per request and parallel calls got duplicate
+    # ordinals — plus turnIndex persisted into attachment payloads; includes
+    # conversation-wide frontend resolution + binding fix + Part B/C instructions).
+    # Rollback chain: acas-librechat:cite-conv-resolution-20261222T094819Z (sha 9051dda78469),
+    # acas-librechat:cite-cross-turn-fix-20261222T091807Z (sha d7766b7c96a6),
     # acas-librechat:cite-compliance-fix-20261222T085112Z (sha 807642ab302a),
     # acas-librechat:cite-binding-fix-20261222T070243Z (sha 96182205f26d), then
     # acas-librechat:local (sha256:f3572f12588666cdfeb9475bd4e12cf75fdba28e908b2f7e44a34fb42455961b).
-    image: acas-librechat:cite-conv-resolution-20261222T094819Z
+    image: acas-librechat:cite-ordinal-uniqueness-20261222T101032Z
     pull_policy: never
     networks:
       - default

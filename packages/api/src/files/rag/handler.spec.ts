@@ -148,6 +148,18 @@ describe('createFileSearchHandler', () => {
     expect(artifact?.file_search?.turnIndex).toBe(9);
   });
 
+  it('uses a provided shared tracker instead of creating its own', async () => {
+    const { deps } = setup();
+    const shared = createFileSearchTurnTracker(40);
+    const handler = createFileSearchHandler({ ...deps, tracker: shared });
+    const [first] = await handler({ query: 'invoice' });
+    expect(first).toContain('turn40file0');
+    // the shared tracker advanced: a second handler with the same tracker continues
+    const handler2 = createFileSearchHandler({ ...deps, tracker: shared });
+    const [second] = await handler2({ query: 'invoice' });
+    expect(second).toContain('turn41file0');
+  });
+
   it('rejects empty queries through the existing validation path', async () => {
     const { deps, httpClient } = setup();
     const handler = createFileSearchHandler(deps);

@@ -284,3 +284,53 @@ accept/reject UI (phase 2).
   Use the Runtime `tools.process.start` background mechanism for long live scripts.
 - `write_file` content and bash heredocs escape backslashes differently; build regexes
   programmatically (chr(92)) and verify bytes via repr(), never by eye.
+
+## Option B root cause + fix, live-verified (2026-12-22, final)
+
+**Root cause (found via h7 run 1, marker B396CFA87):** `loadTools` runs more than once
+per request (graph construction + event-driven execution). Each run built a
+`createFileSearchHandler` with its own turn tracker, so parallel file_search calls were
+split across independent counters and received **duplicate ordinals** — persisted tool
+outputs showed two distinct calls both anchored `turn2` (call-8008bb67 with 1 source and
+call-8f700ce9 with 3 sources). Order-based ordinal assignment (invocation order vs
+persisted content order vs attachment array order) cannot survive this; Part A's
+assumption "invocation order equals content order" is disproven by the capture.
+
+Additionally, `processFileCitations` (api/server/services/Files/Citations/index.js)
+rebuilt the attachment payload as `{ sources }` only, stripping the artifact's
+`turnIndex` stamp — so the frontend could not key by the server's ordinal.
+
+**Fix (image `acas-librechat:cite-ordinal-uniqueness-20261222T101032Z`, sha e5da4149d04e):**
+1. One tracker per request, cached as a **promise on `req`** (race-free against
+   concurrent factory invocations) and shared across every handler instance;
+   `createFileSearchHandler` accepts an external `tracker` dep.
+2. `processFileCitations` persists `turnIndex` into the attachment payload when present.
+3. Frontend (from the earlier Option B pass): conversation-wide resolution map keyed by
+   stamped ordinals, provided by MessagesView, merged in useAttachments (local wins);
+   content-order counting remains only as the legacy fallback.
+
+**Live verification (h7 run 2, marker BD986214D, convo 0c1a3f2f-9a64-5019-b7fc-20d4ba188fc3):**
+- 8 parallel calls → anchor ordinals 0–7, **each used exactly once, zero duplicates**
+  (verified in persisted tool outputs).
+- Persisted attachment stamps `[2,0,1,3,4,5,6,7]` — unique, complete (array order is
+  completion order; stamps are the authority).
+- Turn A (extraction): 3 markers, all resolve to the correct files.
+- Turn B (drafting follow-up, same conversation, **0 new file_search calls**): 3 markers
+  referencing turn A's calls — **all resolve** via the conversation-wide map. Cross-turn
+  citations work without requiring the model to re-search (Part C's instruction lever
+  remains unreliable and is no longer load-bearing).
+- Demo left in place per owner approval (project 6b2a4d20333d020309ed2495, 3 files
+  marker BD986214D). Baseline with intentional delta: users 1, files 37, messages 56,
+  convos 21, +1 project, +vectors for the 3 demo files.
+- Note: the v2 ack/stream API pattern used by the test scripts delivers everything via
+  `message` events (no separate attachment events), so streamed-stamp capture reads 0;
+  the UI resolves from persisted stamped attachments after completion.
+
+**Ops lessons added:** DELETE endpoints can return HTTP 200 with an SSE-wrapped error
+body — always inspect response bodies; the UA middleware (api/server/middleware/
+uaParser.js) rejects non-browser User-Agents with "Illegal request", so scripts must
+send the full browser UA string. Skill file downloads return a JSON envelope
+({content, isBinary, bytes}) — extract `content` (base64 when isBinary) and verify
+against `bytes`. Skill imports refuse duplicate names (409); update existing skills via
+the per-file route (form-body `relativePath`; SKILL.md is reserved and goes through
+PATCH /api/skills/:id with `expectedVersion` + full `body`).

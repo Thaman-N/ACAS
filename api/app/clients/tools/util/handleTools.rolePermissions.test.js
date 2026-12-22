@@ -121,15 +121,29 @@ describe('loadTools — tool role permission gate', () => {
       conversationId: 'convo-1',
     });
     expect(mockCreateFileSearchTool).toHaveBeenCalledWith(
-      expect.objectContaining({ turnOffset: 3 }),
+      expect.objectContaining({ tracker: expect.anything() }),
     );
+  });
+
+  it('shares one citation tracker across loadTools runs within a request', async () => {
+    const options = buildOptions([Tools.file_search]);
+    options.options.req.body = { conversationId: 'convo-1' };
+    const { loadTools: load } = require('./handleTools');
+    await load(options);
+    await load(options);
+    // the prior-call count is queried once per request, not once per loadTools run
+    expect(mockCountFileSearchCalls).toHaveBeenCalledTimes(1);
+    const trackers = mockCreateFileSearchTool.mock.calls.map((c) => c[0].tracker);
+    expect(trackers.length).toBe(2);
+    expect(trackers[0]).toBeDefined();
+    expect(trackers[1]).toBe(trackers[0]);
   });
 
   it('starts citation ordinals at 0 when the request has no conversation id', async () => {
     expect(await loadedNames([Tools.file_search])).toContain(Tools.file_search);
     expect(mockCountFileSearchCalls).not.toHaveBeenCalled();
     expect(mockCreateFileSearchTool).toHaveBeenCalledWith(
-      expect.objectContaining({ turnOffset: 0 }),
+      expect.objectContaining({ tracker: expect.anything() }),
     );
   });
 

@@ -454,6 +454,20 @@ describe('entity_id scoping by file origin', () => {
       );
     });
 
+    it('passes a shared tracker through to the handler factory', async () => {
+      const { createFileSearchHandler } = require('@librechat/api');
+      const tracker = { next: jest.fn(() => 3) };
+      await createFileSearchTool({
+        userId: 'user1',
+        files: [{ file_id: 'file-789', filename: 'doc.pdf' }],
+        fileCitations: true,
+        tracker,
+      });
+      expect(createFileSearchHandler).toHaveBeenCalledWith(
+        expect.objectContaining({ tracker }),
+      );
+    });
+
     it('description instructs re-running file_search in follow-up messages so citations resolve', async () => {
       const fileSearchTool = await createFileSearchTool({
         userId: 'user1',

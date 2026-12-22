@@ -106,6 +106,61 @@ describe('processFileCitations', () => {
       expect(result.file_search.sources[0].relevance).toBe(0.85);
     });
 
+    it('should persist the server-stamped turnIndex in the attachment payload', async () => {
+      const toolArtifact = {
+        [Tools.file_search]: {
+          sources: [
+            {
+              fileId: 'file_123',
+              fileName: 'example.pdf',
+              pages: [5],
+              relevance: 0.85,
+              type: 'file',
+              pageRelevance: { 5: 0.85 },
+              content: 'This is the content',
+            },
+          ],
+          turnIndex: 7,
+        },
+      };
+      const result = await processFileCitations({
+        toolArtifact,
+        toolCallId: 'call_123',
+        metadata: mockMetadata,
+        user: mockReq.user,
+        appConfig: mockAppConfig,
+      });
+      expect(result).toBeTruthy();
+      expect(result.file_search.turnIndex).toBe(7);
+    });
+
+    it('should omit turnIndex when the artifact carries no stamp (legacy)', async () => {
+      const toolArtifact = {
+        [Tools.file_search]: {
+          sources: [
+            {
+              fileId: 'file_123',
+              fileName: 'example.pdf',
+              pages: [],
+              relevance: 0.85,
+              type: 'file',
+              pageRelevance: {},
+              content: 'x',
+            },
+          ],
+        },
+      };
+      const result = await processFileCitations({
+        toolArtifact,
+        toolCallId: 'call_123',
+        metadata: mockMetadata,
+        user: mockReq.user,
+        appConfig: mockAppConfig,
+      });
+      expect(result).toBeTruthy();
+      expect(result.file_search.turnIndex).toBeUndefined();
+    });
+
     it('should return null for non-file_search tools', async () => {
       const result = await processFileCitations({
         toolArtifact: { other_tool: {} },

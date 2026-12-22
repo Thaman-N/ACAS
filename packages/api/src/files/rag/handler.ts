@@ -70,8 +70,17 @@ export type FileSearchHandlerDeps = Omit<SearchOptions, 'query' | 'turnIndex'> &
    * Ordinal the first call of this request starts at: the number of file_search
    * calls already persisted in the conversation, so anchors stay unique
    * conversation-wide and follow-up messages can resolve earlier turns' citations.
+   * Ignored when a shared `tracker` is provided.
    */
   turnOffset?: number;
+  /**
+   * Shared per-request tracker. loadTools can run more than once per request
+   * (graph construction + event-driven execution), and each run would otherwise
+   * build a handler with its own counter — parallel calls then receive duplicate
+   * ordinals (observed live: two distinct calls both anchored turn2). Callers
+   * that can share state across instances must pass one tracker per request.
+   */
+  tracker?: FileSearchTurnTracker;
 };
 
 /**
@@ -100,8 +109,8 @@ export async function resolveFileSearchTurnOffset(options: {
 export function createFileSearchHandler(
   deps: FileSearchHandlerDeps,
 ): (input: unknown, runManager?: unknown, config?: ToolCallConfig) => Promise<FileSearchResult> {
-  const { turnOffset, ...searchDeps } = deps;
-  const tracker = createFileSearchTurnTracker(turnOffset ?? 0);
+  const { turnOffset, tracker: sharedTracker, ...searchDeps } = deps;
+  const tracker = sharedTracker ?? createFileSearchTurnTracker(turnOffset ?? 0);
   return async (input: unknown, _runManager?: unknown, config?: ToolCallConfig) => {
     const { query, toolCallId } = parseFileSearchInvocation(input, config);
     return executeFileSearchQuery({

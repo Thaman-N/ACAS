@@ -67,9 +67,16 @@ async function processFileCitations({ user, appConfig, toolArtifact, toolCallId,
     const enhancedSources = await enhanceSourcesWithMetadata(selectedSources, appConfig);
 
     if (enhancedSources.length > 0) {
+      const stampedTurnIndex = toolArtifact?.[Tools.file_search]?.turnIndex;
       const fileSearchAttachment = {
         type: Tools.file_search,
-        [Tools.file_search]: { sources: enhancedSources },
+        [Tools.file_search]: {
+          sources: enhancedSources,
+          // Server-stamped conversation-unique ordinal: lets the frontend key
+          // citations by the ordinal the model actually saw in the anchors
+          // instead of recounting call order (which diverges under parallel calls).
+          ...(typeof stampedTurnIndex === 'number' ? { turnIndex: stampedTurnIndex } : {}),
+        },
         toolCallId: toolCallId,
         messageId: metadata.run_id,
         conversationId: metadata.thread_id,

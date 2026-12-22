@@ -101,6 +101,7 @@ const createFileSearchTool = async ({
   fileCitations = false,
   appConfig,
   turnOffset = 0,
+  tracker,
 }) => {
   return tool(
     createFileSearchHandler({
@@ -110,6 +111,7 @@ const createFileSearchTool = async ({
       fileCitations,
       appConfig,
       turnOffset,
+      tracker,
       ragApiUrl: process.env.RAG_API_URL,
       httpClient: axios,
       generateShortLivedToken,

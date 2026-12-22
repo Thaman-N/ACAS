@@ -37,6 +37,7 @@ const {
   resolveMCPClientCapabilityProfile,
   setMissingCodeFilesContext,
   resolveFileSearchTurnOffset,
+  createFileSearchTurnTracker,
 } = require('@librechat/api');
 const {
   AuthType,
@@ -461,13 +462,26 @@ const loadTools = async ({
           }
         }
 
-        // Conversation-unique citation ordinals: follow-up requests continue after
-        // the file_search calls already persisted in this thread (Option B).
-        const turnOffset = await resolveFileSearchTurnOffset({
-          conversationId: options.req?.body?.conversationId,
-          countPriorCalls: (conversationId) =>
-            countFileSearchCalls({ user, conversationId }),
-        });
+        // Conversation-unique citation ordinals. loadTools can run more than once
+        // per request (graph construction + event-driven execution); each run used
+        // to build a handler with its own counter, so parallel calls received
+        // duplicate ordinals (observed live: two distinct calls both anchored
+        // turn2). Cache ONE tracker per request — as a promise, so concurrent
+        // factory invocations cannot race past the check — and share it across
+        // every handler instance. Follow-up requests continue after the calls
+        // already persisted in the thread.
+        const req = options.req;
+        if (req && !req._acasFileSearchTrackerPromise) {
+          req._acasFileSearchTrackerPromise = (async () => {
+            const turnOffset = await resolveFileSearchTurnOffset({
+              conversationId: req.body?.conversationId,
+              countPriorCalls: (conversationId) =>
+                countFileSearchCalls({ user, conversationId }),
+            });
+            return createFileSearchTurnTracker(turnOffset);
+          })();
+        }
+        const tracker = req ? await req._acasFileSearchTrackerPromise : undefined;
 
         return createFileSearchTool({
           appConfig: options.req.config,
@@ -475,7 +489,7 @@ const loadTools = async ({
           files,
           entity_id: agent?.id,
           fileCitations,
-          turnOffset,
+          tracker,
         });
       };
       continue;
