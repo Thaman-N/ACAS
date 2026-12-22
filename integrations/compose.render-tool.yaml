@@ -23,8 +23,10 @@ services:
     # Hovercard snippet fix on top: file-ref snippet now maps from the cited
     # content instead of a localized "Pages: N" string that duplicated the
     # hovercard's dedicated pages row ("Pages: 2" shown twice).
-    # Rollback: acas-librechat:cite-chip-no-icon-20261222T120308Z (sha 03de6eb04582), then the chain below.
-    image: acas-librechat:cite-hovercard-snippet-20261222T122014Z
+    # Chip left-padding removal on top: file chip drops pl (leftover icon space);
+    # name now starts at the left border, right padding unchanged.
+    # Rollback: acas-librechat:cite-hovercard-snippet-20261222T122014Z (sha 3f315ef886ea), then the chain below.
+    image: acas-librechat:cite-chip-no-left-pad-20261222T122447Z
     pull_policy: never
     networks:
       - default
