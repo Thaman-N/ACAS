@@ -20,8 +20,11 @@ services:
     # dialog shows the rendered PDF in the same iframe PDFs use.
     # Chip icon removal on top: file citation chips no longer render the generic
     # hardcoded FileText icon (same icon for every file type); text-only like web chips.
-    # Rollback: acas-librechat:office-render-preview-20261222T113957Z (sha a53501b33fc6), then the chain below.
-    image: acas-librechat:cite-chip-no-icon-20261222T120308Z
+    # Hovercard snippet fix on top: file-ref snippet now maps from the cited
+    # content instead of a localized "Pages: N" string that duplicated the
+    # hovercard's dedicated pages row ("Pages: 2" shown twice).
+    # Rollback: acas-librechat:cite-chip-no-icon-20261222T120308Z (sha 03de6eb04582), then the chain below.
+    image: acas-librechat:cite-hovercard-snippet-20261222T122014Z
     pull_policy: never
     networks:
       - default

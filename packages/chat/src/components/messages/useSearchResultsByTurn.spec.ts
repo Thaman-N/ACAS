@@ -94,3 +94,50 @@ describe('useSearchResultsByTurn stamped ordinals', () => {
     expect(result.current['7']?.references?.[0]).toMatchObject({ fileId: 'docx' });
   });
 });
+
+describe('fileSearchAttachmentToSearchData snippet contract', () => {
+  it('maps snippet from the cited content, never a duplicate of the pages row', async () => {
+    const { fileSearchAttachmentToSearchData } = await import('./useSearchResultsByTurn');
+    const localize = (key: string) => key;
+    const attachment = {
+      type: Tools.file_search,
+      [Tools.file_search]: {
+        sources: [
+          {
+            fileId: 'f1',
+            fileName: 'contract.pdf',
+            content: 'Section 4.7: pay within thirty-seven (37) days.',
+            relevance: 0.9,
+            pages: [2],
+            pageRelevance: { 2: 0.9 },
+          },
+        ],
+      },
+    } as unknown as TAttachment;
+
+    const data = fileSearchAttachmentToSearchData(attachment, 0, localize as never);
+    const ref = data.references?.[0] as unknown as { snippet: string; pages: number[] };
+
+    // The hovercard renders a dedicated pages row AND the snippet paragraph;
+    // snippet must be the cited passage, not a second "Pages: 2" string.
+    expect(ref.snippet).toBe('Section 4.7: pay within thirty-seven (37) days.');
+    expect(ref.snippet).not.toContain('com_file_pages');
+    expect(ref.pages).toEqual([2]);
+  });
+
+  it('yields an empty snippet when the source carries no content (legacy payload)', async () => {
+    const { fileSearchAttachmentToSearchData } = await import('./useSearchResultsByTurn');
+    const localize = (key: string) => key;
+    const attachment = {
+      type: Tools.file_search,
+      [Tools.file_search]: {
+        sources: [{ fileId: 'f2', fileName: 'legacy.pdf', pages: [1] }],
+      },
+    } as unknown as TAttachment;
+
+    const data = fileSearchAttachmentToSearchData(attachment, 0, localize as never);
+    const ref = data.references?.[0] as unknown as { snippet: string; pages: number[] };
+    expect(ref.snippet).toBe('');
+    expect(ref.pages).toEqual([1]);
+  });
+});

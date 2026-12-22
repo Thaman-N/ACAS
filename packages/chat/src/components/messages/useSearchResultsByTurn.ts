@@ -7,6 +7,7 @@ import type { useLocalize as useLocalizeType } from '@librechat/client';
 interface FileSource {
   fileId: string;
   fileName: string;
+  content?: string;
   pages?: number[];
   relevance?: number;
   pageRelevance?: Record<string, number>;
@@ -64,10 +65,7 @@ export function fileSearchAttachmentToSearchData(
         title: source.fileName || localize('com_file_unknown'),
         link: `#file-${source.fileId}`,
         attribution: source.fileName || localize('com_file_unknown'),
-        snippet:
-          source.pages && source.pages.length > 0
-            ? localize('com_file_pages', { pages: source.pages.join(', ') })
-            : '',
+        snippet: typeof source.content === 'string' ? source.content : '',
         type: 'file',
         fileId: source.fileId,
         fileName: source.fileName,
