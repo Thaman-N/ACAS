@@ -13,7 +13,10 @@ services:
     # acas-librechat:cite-compliance-fix-20261222T085112Z (sha 807642ab302a),
     # acas-librechat:cite-binding-fix-20261222T070243Z (sha 96182205f26d), then
     # acas-librechat:local (sha256:f3572f12588666cdfeb9475bd4e12cf75fdba28e908b2f7e44a34fb42455961b).
-    image: acas-librechat:cite-ordinal-uniqueness-20261222T101032Z
+    # Preview mime fix on top: OOXML mimes (docx/xlsx/pptx) no longer match the
+    # text preview via the 'xml' substring in 'openxmlformats' (binary-as-text mojibake).
+    # Rollback: acas-librechat:cite-ordinal-uniqueness-20261222T101032Z (sha e5da4149d04e), then the chain below.
+    image: acas-librechat:preview-mime-fix-20261222T112442Z
     pull_policy: never
     networks:
       - default

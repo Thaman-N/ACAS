@@ -61,7 +61,12 @@ function getPreviewKindByMime(mime?: string): PreviewKind {
   if (
     mime.startsWith('text/') ||
     mime.includes('json') ||
-    mime.includes('xml') ||
+    // XML media types only: exact types or the RFC 3023 '+xml' suffix. A bare
+    // substring check matches 'openxmlformats' in OOXML mimes (docx/xlsx/pptx),
+    // which sent binary zip bytes through the text preview as mojibake.
+    mime === 'application/xml' ||
+    mime === 'text/xml' ||
+    mime.endsWith('+xml') ||
     mime.includes('javascript') ||
     mime.includes('typescript') ||
     mime.includes('yaml') ||
