@@ -1,0 +1,28 @@
+**/.circleci
+**/.editorconfig
+**/.dockerignore
+**/.git
+**/.DS_Store
+**/.vscode
+**/node_modules
+
+# Specific patterns to ignore
+data-node
+meili_data*
+librechat*
+Dockerfile*
+docs
+
+# Runtime data and separate deployments must not be baked into the application image.
+uploads
+images
+logs
+skill
+integrations
+evals/**/artifacts
+e2e/storageState.json
+**/.env
+**/.env.*
+
+# Ignore all hidden files
+.*

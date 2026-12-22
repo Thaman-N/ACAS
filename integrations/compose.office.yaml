@@ -1,0 +1,17 @@
+# Optional: apply AFTER compose.codeapi.yaml for the locally built Office runner/gateway.
+# Paths resolve relative to the first Compose file (code-interpreter/docker-compose.yaml).
+services:
+  sandbox-runner:
+    image: acas-code-interpreter-office:local
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+      target: sandbox-runner-true
+  egress_gateway:
+    image: acas-code-interpreter-office-egress:local
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: service/Dockerfile.egress-gateway
+      target: production

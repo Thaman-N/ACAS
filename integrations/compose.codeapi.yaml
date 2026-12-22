@@ -1,0 +1,86 @@
+# Overlay for the unchanged upstream integrations/code-interpreter/docker-compose.yaml.
+# See integrations/README.md for the full command and authentication setup.
+services:
+  api:
+    container_name: !reset null
+    build: !reset null
+    image: ghcr.io/librechat-ai/code-interpreter-api@sha256:15c9fc4b3b69d8c8cca11f4af269c0a745b1a66fbd4c351d0c3a5c7706125c2e
+    ports: !override
+      - "127.0.0.1:3112:3112"
+    environment:
+      CODEAPI_EXECUTION_PROFILE: default
+      # Use the local HTTP sandbox, not remote-machine enrollment.
+      CODEAPI_BRIDGE_AUTH_MODE: static
+      CODEAPI_BRIDGE_DYNAMIC_WORKERS: "false"
+      CODEAPI_BRIDGE_TOKEN: ""
+      CODEAPI_INTERNAL_SERVICE_TOKEN: ${CODEAPI_INTERNAL_SERVICE_TOKEN:?required}
+      REDIS_PASSWORD: ${CODEAPI_REDIS_PASSWORD:?required}
+    networks:
+      default:
+      librechat:
+        aliases:
+          - acas-codeapi
+  service-worker:
+    container_name: !reset null
+    build: !reset null
+    image: ghcr.io/librechat-ai/code-interpreter-worker@sha256:f66279a4b88f32799a26dc609384cc498b872d41a60512c3037b2a0b00f861f8
+    environment:
+      CODEAPI_EXECUTION_PROFILE: default
+      CODEAPI_BRIDGE_AUTH_MODE: static
+      CODEAPI_BRIDGE_DYNAMIC_WORKERS: "false"
+      CODEAPI_BRIDGE_TOKEN: ""
+      CODEAPI_INTERNAL_SERVICE_TOKEN: ${CODEAPI_INTERNAL_SERVICE_TOKEN:?required}
+      REDIS_PASSWORD: ${CODEAPI_REDIS_PASSWORD:?required}
+      OTHER_CONCURRENCY: 2
+  file_server:
+    container_name: !reset null
+    build: !reset null
+    image: ghcr.io/librechat-ai/code-interpreter-file-server@sha256:a5667148e32f2e604024bdab34180387243b63cbf8f573bf69eddde0269a559c
+    ports: !reset []
+    environment:
+      CODEAPI_INTERNAL_SERVICE_TOKEN: ${CODEAPI_INTERNAL_SERVICE_TOKEN:?required}
+      REDIS_PASSWORD: ${CODEAPI_REDIS_PASSWORD:?required}
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?required}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?required}
+  egress_gateway:
+    container_name: !reset null
+    build: !reset null
+    image: ghcr.io/librechat-ai/code-interpreter-egress-gateway@sha256:199cf6dc05d0764f2257136f50de903d59f3ea3492c98c3dd5346655821f038b
+    ports: !reset []
+    environment:
+      # Bundled skill file grants exceed Bun's default 16 KiB header limit.
+      BUN_OPTIONS: "--max-http-header-size=65536"
+      CODEAPI_INTERNAL_SERVICE_TOKEN: ${CODEAPI_INTERNAL_SERVICE_TOKEN:?required}
+      CODEAPI_EGRESS_GRANT_SECRET: ${CODEAPI_EGRESS_GRANT_SECRET:?required}
+      REDIS_PASSWORD: ${CODEAPI_REDIS_PASSWORD:?required}
+  tool_call_server:
+    container_name: !reset null
+    build: !reset null
+    image: ghcr.io/librechat-ai/code-interpreter-tool-call-server@sha256:7de0c65922656198bca80dbbe01525f33853350c30e1182620cf1a4aeba00450
+    environment:
+      CODEAPI_INTERNAL_SERVICE_TOKEN: ${CODEAPI_INTERNAL_SERVICE_TOKEN:?required}
+      REDIS_PASSWORD: ${CODEAPI_REDIS_PASSWORD:?required}
+  sandbox-runner:
+    container_name: !reset null
+    build: !reset null
+    image: ghcr.io/librechat-ai/code-interpreter-sandbox-runner@sha256:ec967caf8ac42b8cbc1fb274c648ba106dbd3fd2bb8bf04947196d209d687ff0
+    ports: !reset []
+    environment:
+      SANDBOX_MAX_CONCURRENT_JOBS: 2
+  redis:
+    container_name: !reset null
+    ports: !reset []
+    command: ["redis-server", "--requirepass", "${CODEAPI_REDIS_PASSWORD:?required}", "--appendonly", "yes"]
+  minio:
+    container_name: !reset null
+    # Upstream Quay/Docker Hub MinIO images no longer allow anonymous pulls (#468).
+    image: cgr.dev/chainguard/minio@sha256:a9e0dbb756a51d4fdbf529f1b8918ef497578517cb964d9a1c57ab7978dacd4a
+    ports: !reset []
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?required}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?required}
+
+networks:
+  librechat:
+    external: true
+    name: acas_default

@@ -1,0 +1,79 @@
+# ACAS — current state and continuation
+
+Work in **`/home/thaman/ACAS`**, dirty branch **`v1`**. Build a reusable self-hosted legal-document assistant and AI/backend engineering portfolio by reusing LibreChat. Read `AGENTS.md` for code conventions; the project-specific safety/scope rules below override upstream commit/branch defaults. `HANDOFF.md` is a historical archive, not a current task list.
+
+## Where we stopped
+
+**The latest normal-chat check (H) was reviewed: PARTIAL, not full PASS.** Actual authenticated native chat and `file_search` produced correct source-supported answers. The remaining small functional gap is **native inline citations**.
+
+- Synthetic PDF: invoice payment in 37 days, text on page 2 after a blank first page. DOCX: material-breach notice 11 days. One exact-free native chat turn, two real search calls; correct source IDs, page metadata, persisted messages and authenticated source downloads.
+- But the answer used plain `[Source: filename, Anchor: turn0file0]` labels. The actual frontend citation regex recognizes **zero native markers** in that answer; valid literal/Unicode marker controls pass. Source attachments alone do not establish linked inline citations. Both plain labels reuse the same anchor; a cross-call indexing defect is **not yet proven**.
+- Browser click-through was not tested. Cleanup evidence passed; actual canonical fixture primary paths and removal of private login material were independently checked. No new model calls, source patches or deployment during review.
+- The private verifier did not test inline citation syntax and can print `VERIFY_PARTIAL` while exiting 0. Do not accept helper exit codes as proof or blindly replay old scripts. Native agent responses store the agent ID in top-level `model`; the actual provider/model is in `metadata.contextUsage`.
+
+**Resume here:** diagnose the native citation instruction/formatting/binding path using the existing captured answer first. Find the smallest correction and a meaningful regression for actual answer-to-source binding; do not replace the citation system or tune retrieval. The last user request was review + handoff preparation: **no additional source/config deployment or cloud-test run is authorized by that request**. Agree the next bounded fix before live changes. Routine inspection and offline reproduction do not need another architecture assessment.
+
+**Worker update 2026-12-22 (citations A+B+C deployed; Part C FAILED live n=2; §2.5 engine verified IN sandbox; cross-turn fix decision pending):** [diagnosis report](docs/superpowers/reviews/2026-12-22-native-citations-diagnosis.md). Deployed image `acas-librechat:cite-cross-turn-fix-20261222T091807Z` (sha d7766b7c96a6, API-only; rollback chain in `integrations/compose.render-tool.yaml`). Part A+B live-verified earlier (markers emit + bind correctly in-message). Part C (follow-up re-search instruction, both levers, tests 26/26+7/7+10/10 green) FAILED live twice: drafting follow-ups make 0 file_search calls, markers reference earlier-turn ordinals, persisted attachments [] → invisible in UI; model copies anchors from history despite instructions. Marker format variance found: model emits private char U+E202 OR one-backslash ASCII depending on run; frontend citations.ts handles both. Retained demo per owner approval: convo `5c2973a9-9e79-543d-8ff3-c7e2fa7e706f` ("New Chat", top of list), project `6b2a431d58651775e66ae68b`, 3 files marker PA8636F70, 3 vector rows; turn A citations clickable, turn B shows the bug live; baseline now 1/37/56/21 + 1 project + 3 vectors (intentional); delete on owner request. §2.5: revisions.py VERIFIED IN the real code sandbox via Documents agent execute_code (h6: list/accept/reject outputs byte-exact vs unit tests; cleaned up). Remaining §2.5: re-import docx skill bundle via /api/skills/import (mutates owner skill catalog — needs owner go-ahead) + per-change accept/reject UI (phase 2). Code stack + renderer started (owner-authorized), healthy. Creds destroyed after each run. DECISION PENDING (owner): cross-turn citation fix — (a) frontend fallback resolution (heuristic, misbind risk), (b) server conversation-unique ordinals + conversation-wide frontend map (deterministic, recommended), (c) defer.
+
+Key evidence and entry points:
+- [Reviewed H report](docs/superpowers/reviews/2026-12-21-native-cited-chat.md).
+- Private `/home/thaman/.cache/acas-native-cited-chat/`: `h-stream.jsonl`, `h-state.json`, `h-verify.json`, `h-cleanup.json`, synthetic fixtures; independent `review/result.json`. No reusable login credentials. Keep evidence private; don't print raw streams/session material/scoped URLs.
+- Native tool citation instructions: `api/app/clients/tools/util/fileSearch.js`.
+- Search output/anchors: `packages/api/src/files/rag/search.ts` and citation source selection `packages/api/src/files/citations.ts`.
+- Actual renderer patterns/consumer: `client/src/utils/citations.ts`, `client/src/components/Web/plugin.ts`. Native markers use literal `\ue202` or actual U+E202 before `turnNfileM`; plain source labels are not that protocol.
+
+## Already working — do not restart old investigations
+
+- LibreChat v0.8.9 app/agent harness, model selection, file storage/auth/lifecycle; native Projects are the private collection baseline, not full shared Vault/Spaces.
+- Hardened Code Interpreter with Office skills; synthetic DOCX/PPTX generation/editing, limited tracked-change review, durable artifact publication and exact-file-ID native Office-to-PDF rendering. The output-count overflow publication bug was fixed/deployed. **General Word revision acceptance and arbitrary OOXML fidelity are not established.**
+- Local embeddings + pgvector + native Project/file-search retrieval, correct PDF page/source metadata, cross-user denial and supported fixture cleanup demonstrated.
+- Empty/whitespace prepared text now fails before embedding/storage instead of falsely reporting indexed success. Source/test overlay under `integrations/rag-api/`; fix deployed and accepted. [Rollout](docs/superpowers/reviews/2026-12-21-empty-ingestion-rollout.md).
+- A–G are complete. H's genuine generated-answer/retrieval/source-metadata proof is accepted, but inline-citation completion remains open as above. Don't rerun historical demonstrations or large suites just to rediscover this state.
+
+## Scope and safety
+
+- **The user owns pipeline optimization.** Do not automatically tune chunking, embeddings, reranking, relevance thresholds, models/vector spaces, performance or quality benchmarks. Basic native citation functionality is distinct from optimization.
+- `features.md` is a Harvey inventory, **not agreed scope or a completion checklist**. `feature-triage.md` contains proposals and some outdated baseline observations. Review Tables 6.x is a substantial future candidate, not an instruction to start. No full Spaces/connectors/enterprise governance/new corpora/custom RAG approved.
+- **Zero API/provider spend.** Keep local embeddings. Chat uses exact `nvidia/nemotron-3.5-super-vl:free` on OpenRouter with the user's native saved key; no paid probes/fallbacks, quota evasion, account pools or billing/privacy changes. Free cloud chat tests may contain **synthetic data only**, never confidential legal material.
+- No login/session fabrication, token/session DB scraping, credential export/cross-user key copying or password/key resets. Use ordinary legitimate auth when separately needed; H's one-off auth material was removed. Password was shared in chat during H; manual user password change is recommended, **not an instruction to rotate anything automatically**.
+- **Never delete the actual owner account or use disposable-user cleanup against it.** Owner `6b26580b0dfc5d7d6fc0bb33`; protected original conversation `f59e5520-f112-5a16-9ffd-887d0034aa78` (and existing `17d4fe93…` conversation), existing files, saved keys and agents are protected. Delete only explicitly created test resources through native fenced storage-aware paths; no raw Mongo/SQL/object deletion or guard bypass. Old counts in reports are snapshots, not cleanup targets.
+- Preserve tenant/file ACLs, signed CodeAPI requests/manifests, KVM/NsJail, direct renderer networking and resource limits. Keep `retainedFileCleanup:true` and `vectorOwnershipTrackingStart:"2026-12-21T16:39:04Z"`. Skill finalization is a separate guarded feature; don't enable it to erase old test tombstones.
+- No commits/pushes, branch/worktree/stash changes, dependency/lock/base-image upgrades, destructive Docker operations, pruning or volume deletion. Old private images/caches can contain secrets: never publish them.
+- Backend business logic belongs in `packages/api` TypeScript; legacy Express stays thin. The existing Python RAG overlay is a scoped native-service patch, not permission to build another RAG engine. Use owning tests and real counterexamples for changes, not broad unrelated reruns.
+- Private evidence: `/home/thaman/.cache/...`, dirs0700/files0600; not `/tmp` or image build contexts. Keep current status here and provenance/setup docs accurate.
+
+## Runtime / reproducibility
+
+Confirmed running at review (recheck identities only if needed):
+- API `acas-librechat:local` → `sha256:f3572f12588666cdfeb9475bd4e12cf75fdba28e908b2f7e44a34fb42455961b`.
+- RAG `acas-rag-api:empty-ingestion-fix-20261221T183622Z` → `sha256:3b20e80e7dc996538754e30e92109f4bd19f01ecdbb16816f18392faa49f2cdb`; module SHA `91b9892a064fafafd96ced5ae60d78161f13b7f5ca30b53ed4bbd0dc7c90bc89`.
+- Ollama pinned 0.40.25 image `sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d`; local model `qwen3-embedding:0.6b`,1024 dims, manifest `ac6da0dfba84…`, persistent `acas-ollama-models` volume. No cloud/host ports; resource/security limits preserved.
+- `compose.acas.yaml`: explicit Ollama provider/model/base URL; **RAG-only OpenAI key variables empty**. Do not change models underneath retained vectors, even if dimensions match.
+- API rollback `acas-librechat:before-output-handoff-20261221T134422Z` → `sha256:8af09d894b671d1b8b6e7a4bb2977ea82f3c94b44af8628c221599778f6d9e74`. RAG upstream rollback `registry.librechat.ai/librechat-ai/librechat-rag-api-dev-lite@sha256:c9d23bc3ae380676d6c502e4a8357b55b6fb10f17d580c165084982e68f5d040`: restore only its image reference if authorized, **retain local provider/empty keys/cutoff**, never old default-OpenAI config.
+
+Required main overlays for any authorized startup/recreation (don't execute merely because reading this):
+```bash
+cd /home/thaman/ACAS
+docker compose -f docker-compose.yml -f compose.acas.yaml \
+  -f integrations/compose.render-tool.yaml -f integrations/compose.embeddings.yaml \
+  up -d --no-recreate --no-build --pull never
+```
+CodeAPI existing Office stack, only if restoration is needed/authorized:
+```bash
+docker compose --env-file integrations/code-interpreter/.env -p acas-code \
+  -f integrations/code-interpreter/docker-compose.yaml \
+  -f integrations/compose.codeapi.yaml -f integrations/compose.office.yaml \
+  up -d --no-recreate --no-build --pull never
+```
+Do not start the old Qwen chat server or standalone smoke renderer. No service recreation is needed for handoff review.
+
+Development Node **24.22.3** / npm **11.13.0** (system Node22 is not equivalent):
+```bash
+export PATH=/home/thaman/.cache/acas-toolchains/node-v24.22.3-linux-x64/bin:$PATH
+# API checks/builds may need: export NODE_OPTIONS=--max-old-space-size=6144
+```
+URLs: chat `http://127.0.0.1:3080`, public config `/api/config`, admin `:3000`, CodeAPI `http://127.0.0.1:3112/v1/health`. Canonical file download `/api/files/download/{userId}/{fileId}`; `/uploads/...` can return SPA HTML200, not file bytes.
+
+Saved agents (preserve): **ACAS Documents** `agent_cuVIXgx1TGOqtasLnOwNR` (`render_document`,`execute_code`); **ACAS Vault Search (Pilot)** `agent_ePWqsKFitNScQl-KWpM85` (`file_search` only). Both use the exact free Nemotron chat route; saved context 262144/output 4096/temp 0.2. Don't regress to unknown-model32k defaults.
+
+Other documented residuals, not assigned fixes: `/local/embed` and `/embed-upload` can false-succeed on an upstream storage-error dict; free remote embedding runtime remains untested despite the exact model appearing in OpenRouter's embedding catalog; no OCR/large-scale/legal-quality certification. More detail only when relevant: `SETUP.md`, `UPSTREAM.md`, integration READMEs and linked reports; historical `HANDOFF.md` is not required reading end-to-end.

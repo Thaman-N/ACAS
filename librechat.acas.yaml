@@ -1,0 +1,45 @@
+version: 1.3.19
+
+# Current and supported rollback readers audited; see integrations/RENDER-REVIEW.md.
+fileConfig:
+  retainedFileCleanup: true
+  # Assignment E audited cutoff (set 2026-12-21T16:39:04Z, current UTC at audit).
+  # Audit evidence: active API image sha256:f3572f12… and rollback image
+  # sha256:8af09d89… both compile the ownership-tracking writers and delete-side
+  # guards; targeted suites 397/397 passed; vector index was empty (0 rows) and
+  # 0 files embedded at audit time, so no legacy embedded data is endangered.
+  vectorOwnershipTrackingStart: "2026-12-21T16:39:04Z"
+
+endpoints:
+  custom:
+    - name: "OpenRouter"
+      apiKey: "user_provided"
+      baseURL: "https://openrouter.ai/api/v1"
+      models:
+        default:
+          - "nvidia/nemotron-3.5-super-vl:free"
+          - "prime-intellect/intellect-4:free"
+        fetch: false
+      titleConvo: false
+      dropParams: ["stop"]
+      modelDisplayLabel: "OpenRouter"
+      tokenConfig:
+        "nvidia/nemotron-3.5-super-vl:free":
+          context: 1000000
+          prompt: 0
+          completion: 0
+    - name: "Qwen Local"
+      apiKey: "local"
+      baseURL: "http://host.docker.internal:8081/v1"
+      models:
+        default:
+          - "qwen-27b-daslab"
+        fetch: false
+      titleConvo: false
+      modelDisplayLabel: "Qwen Local"
+
+documentRendering:
+  enabled: true
+  baseUrl: "http://renderer:3000"
+  timeoutMs: 60000
+  maxFileBytes: 20971520

@@ -1,0 +1,21 @@
+# Candidate image for the Assignment F empty-ingestion fix.
+# NOT deployed. Built from the SAME pinned base as production rag_api; the only
+# change is the reviewed source overlay (one file). No package installation,
+# no base-version change, no env/credential artifacts in the build context.
+#
+# Base provenance (production rag_api, Assignment E baseline):
+#   registry.librechat.ai/librechat-ai/librechat-rag-api-dev-lite
+#   @sha256:c9d23bc3ae380676d6c502e4a8357b55b6fb10f17d580c165084982e68f5d040
+#
+# Build (from the repository root):
+#   docker build -f integrations/rag-api/Dockerfile.candidate \
+#     -t acas-rag-api:empty-ingestion-fix-candidate integrations/rag-api
+#
+# The build context is integrations/rag-api/ only (overlay + tests + docs);
+# audit it before building: no .env, keys, or runtime artifacts may appear there.
+
+FROM registry.librechat.ai/librechat-ai/librechat-rag-api-dev-lite@sha256:c9d23bc3ae380676d6c502e4a8357b55b6fb10f17d580c165084982e68f5d040
+
+# Single reviewed source overlay: the no-text ingestion guard in
+# store_data_in_vector_db (see overlay/app/routes/document_routes.py diff).
+COPY overlay/app/routes/document_routes.py /app/app/routes/document_routes.py

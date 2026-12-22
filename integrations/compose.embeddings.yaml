@@ -1,0 +1,47 @@
+# Assignment E — zero-billing local embedding runtime (added 2026-12-21).
+# Use with the full overlay set, e.g.:
+#   docker compose -f docker-compose.yml -f compose.acas.yaml \
+#     -f integrations/compose.render-tool.yaml -f integrations/compose.embeddings.yaml \
+#     up -d --no-deps --no-build --pull never --force-recreate rag_api api
+# Verified official sources (2026-12-21):
+#   image  ollama/ollama:0.40.25 manifest-list sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
+#          (amd64 image sha256:151985a4d3005beb98698707ed1b55f71b891cf339c8af3e8917e63e52694931)
+#   model  qwen3-embedding:0.6b manifest sha256:ac6da0dfba84a81fdbfbaf330198c33cd77c4cdfc53e8bc50eb581914a15621d
+#          weights layer sha256:06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439
+#          595.78M params, Q8_0 GGUF, license Apache-2.0 (official Qwen model card)
+# No host ports: reachable only inside the project default network (rag_api).
+# Kept off acas_render_net and all acas-code-* networks. CPU only, no devices.
+services:
+  embeddings:
+    container_name: acas-embeddings
+    image: ollama/ollama:0.40.25@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
+    restart: unless-stopped
+    environment:
+      OLLAMA_HOST: "0.0.0.0:11434"
+      # Supported switch per official Ollama FAQ: disables cloud models/web search.
+      OLLAMA_NO_CLOUD: "1"
+    volumes:
+      # Persistent model cache outside the repository (Docker-managed volume;
+      # root-owned so the cap_drop:ALL runtime can write it).
+      - type: volume
+        source: acas-ollama-models
+        target: /root/.ollama
+    networks:
+      - default
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 4g
+    cpus: 4
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+volumes:
+  acas-ollama-models:
+    name: acas-ollama-models

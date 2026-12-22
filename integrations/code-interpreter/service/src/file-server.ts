@@ -1,0 +1,720 @@
+import b from 'busboy';
+import { randomUUID } from 'node:crypto';
+import {
+  canonicalObjectId,
+  FileObjectResolver,
+  legacyObjectId,
+  mapObjectDetails,
+  storageKeyForUpload,
+} from './file-object-resolver';
+import { sendFileDownload } from './file-download';
+import path from 'path';
+import IORedis from 'ioredis';
+import express from 'express';
+import { createMinioClient } from './minio-client';
+import { nanoid } from 'nanoid';
+import { PassThrough } from 'stream';
+import { pipeline } from 'stream/promises';
+import type { BucketItem, BucketItemStat, Client } from 'minio';
+import type { Readable } from 'stream';
+import type * as tls from 'tls';
+import type * as t from './types';
+import { metricsHandler, fileUploads, fileDownloads } from './metrics';
+import { httpMetricsMiddleware } from './middleware/httpMetrics';
+import { internalServiceAuthEnabled, requireInternalServiceAuth } from './internal-service-auth';
+import { createStoreProbeRouter } from './store-pairing';
+import { recordUpload, resolveUploadSessionKey, UploadSessionUnknownError } from './upload-record';
+import { shutdownTelemetry, traceHttpRequest } from './telemetry';
+import logger from './fileServerLogger';
+import { env } from './config';
+import { redisKeepAliveOptions } from './redis-options';
+import {
+  decodeOriginalFilename,
+  originalFilenameFromMetadata,
+} from './file-metadata';
+
+const { INSTANCE_ID } = env;
+
+const app = express();
+app.disable('x-powered-by');
+app.use(traceHttpRequest('codeapi.file_server.request'));
+app.use(httpMetricsMiddleware);
+
+const bucketName = process.env.MINIO_BUCKET ?? 'test-bucket';
+
+let minioClient: Client;
+let storageInitialized = false;
+
+const useAltDnsLookup = process.env.REDIS_USE_ALTERNATIVE_DNS_LOOKUP === 'true';
+
+const redisClient = new IORedis({
+  host: process.env.REDIS_HOST ?? 'redis',
+  port: Number(process.env.REDIS_PORT) || 6379,
+  password: process.env.REDIS_PASSWORD,
+  enableReadyCheck: false,
+  tls: process.env.REDIS_TLS === 'true' ? {
+    // For self-signed certificates
+    rejectUnauthorized: false
+  } as tls.ConnectionOptions : undefined,
+  connectTimeout: 10000,
+  ...redisKeepAliveOptions(),
+  maxRetriesPerRequest: 3,
+  retryStrategy(times: number): number {
+    const delay = Math.min(times * 500, 2000);
+    return delay;
+  },
+  reconnectOnError(err: Error): boolean {
+    const targetError = 'READONLY';
+    if (err.message.includes(targetError)) {
+      return true;
+    }
+    return false;
+  },
+  // Alternative DNS lookup for AWS ElastiCache TLS connections
+  ...(useAltDnsLookup
+    ? { dnsLookup: (address: string, callback: (err: Error | null, addr: string) => void): void => callback(null, address) }
+    : {})
+});
+
+redisClient.on('error', (err) => {
+  logger.error('Redis Client Error', { error: err });
+});
+
+redisClient.on('connect', () => {
+  logger.info('Redis Client Connected', {
+    host: process.env.REDIS_HOST,
+    port: process.env.REDIS_PORT
+  });
+});
+
+redisClient.on('ready', () => {
+  logger.info('Redis Client Ready');
+});
+
+const objectResolver = new FileObjectResolver({
+  bucket: bucketName,
+  list: prefix => minioClient.listObjects(bucketName, prefix, true),
+  stat: key => minioClient.statObject(bucketName, key),
+  onIndexError: (operation, error) => logger.warn('File-object index operation failed', { operation, error }),
+  ...(env.FILE_OBJECT_INDEX_ENABLED ? { index: {
+    get: (key: string) => redisClient.get(key),
+    set: (key: string, value: string, replace: boolean) => replace
+      ? redisClient.set(key, value, 'EX', env.SESSION_CACHE_TTL)
+      : redisClient.set(key, value, 'EX', env.SESSION_CACHE_TTL, 'NX'),
+    forget: (key: string, value: string) => redisClient.eval(
+      "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0", 1, key, value,
+    ),
+  } } : {}),
+});
+
+/** Index eviction is best effort: the index is only a hint, so a Redis failure
+ *  must never turn a completed delete or a missing-object 404 into a 500. */
+async function forgetObjectKey(session_id: string, objectId: string, objectName: string): Promise<void> {
+  try {
+    await objectResolver.forget(session_id, objectId, objectName);
+  } catch (error) {
+    logger.warn('Failed to evict file-object index entry', { error, session_id, objectId, objectName });
+  }
+}
+
+const minioRegion = process.env.MINIO_REGION ?? process.env.AWS_REGION ?? 'us-east-1';
+
+async function ensureBucketExists(retries = 10, delay = 1000): Promise<void> {
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      const exists = await minioClient.bucketExists(bucketName);
+      if (exists) {
+        logger.info('Bucket already exists');
+        return;
+      }
+      await minioClient.makeBucket(bucketName, minioRegion);
+      logger.info('Bucket created successfully');
+      return;
+    } catch (err: unknown) {
+      const error = err as { code?: string; message?: string };
+      if (error.code === 'BucketAlreadyOwnedByYou') {
+        logger.info('Bucket already exists');
+        return;
+      }
+
+      if (attempt < retries) {
+        const backoff = delay * Math.pow(2, attempt - 1);
+        logger.warn(`MinIO not ready, retrying in ${backoff}ms (attempt ${attempt}/${retries})`, { error: error.message });
+        await new Promise(resolve => setTimeout(resolve, backoff));
+      } else {
+        logger.error('Failed to ensure bucket exists after all retries', { error });
+        throw err;
+      }
+    }
+  }
+}
+
+async function initializeStorage(): Promise<void> {
+  minioClient = await createMinioClient();
+  await ensureBucketExists();
+  storageInitialized = true;
+  logger.info('Storage initialization complete');
+}
+
+/**
+ * Peeks the first chunk to detect 0-byte streams up front. MinIO multipart
+ * upload aborts with `"You must specify at least one part"` when the stream
+ * yields no data — empty inputs (e.g. Python `__init__.py`, our `.dirkeep`
+ * empty-folder marker) are common and must be storable. Empty streams
+ * resolve with `empty: true`; non-empty streams resolve with a PassThrough
+ * that replays the peeked first chunk and the rest of the upstream.
+ */
+function peekStreamForEmpty(input: Readable): Promise<{ empty: true } | { empty: false; body: Readable }> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const cleanup = (): void => {
+      input.removeListener('data', onData);
+      input.removeListener('end', onEnd);
+      input.removeListener('error', onError);
+    };
+    function onError(err: Error): void {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    }
+    function onEnd(): void {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve({ empty: true });
+    }
+    function onData(firstChunk: Buffer | string): void {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      input.pause();
+      const passthrough = new PassThrough();
+      const buf = Buffer.isBuffer(firstChunk) ? firstChunk : Buffer.from(firstChunk);
+      passthrough.write(buf);
+      input.pipe(passthrough);
+      input.once('error', (err) => passthrough.destroy(err));
+      resolve({ empty: false, body: passthrough });
+    }
+    input.once('data', onData);
+    input.once('end', onEnd);
+    input.once('error', onError);
+  });
+}
+
+async function uploadFile(
+  session_id: string,
+  fileStream: Readable,
+  filename: string,
+  mimetype: string,
+  existingFileId?: string,
+  readOnly = false,
+): Promise<t.UploadResult> {
+  const fileId = existingFileId ?? nanoid();
+  const fileExtension = path.extname(filename);
+  // Caller-supplied identities use one canonical key, so concurrent writers
+  // converge on S3's last-writer semantics regardless of filename extension.
+  const objectName = storageKeyForUpload(
+    session_id,
+    fileId,
+    fileExtension,
+    existingFileId != null,
+  );
+
+  const encodedFilename = Buffer.from(filename).toString('base64');
+
+  /* `X-Amz-Meta-Read-Only: true` declares this file as infrastructure the
+   * uploader doesn't want surfaced as a generated artifact downstream
+   * (e.g. skill files primed by LibreChat). Stored as an MinIO/S3 user
+   * metadata header so it persists with the object and is exposed on
+   * `getObject` / `statObject` without a separate Redis lookup. */
+  const metaData: Record<string, string> = {
+    'Content-Type': mimetype,
+    // New marker on every PUT, including same-ID overwrites and metadata changes.
+    'X-Amz-Meta-Codeapi-Version': randomUUID(),
+    'X-Amz-Meta-Original-Filename': encodedFilename,
+    'X-Amz-Meta-Original-Filename-Encoded': 'base64',
+  };
+  if (readOnly) {
+    metaData['X-Amz-Meta-Read-Only'] = 'true';
+  }
+
+  let sessionKey: string;
+  try {
+    sessionKey = await resolveUploadSessionKey(redisClient, session_id);
+  } catch (error) {
+    /* Nothing is stored for a session this Redis does not know (see
+     * `upload-record.ts`). Discard the body so the request, and a multipart
+     * parser waiting on this part, can still complete. */
+    fileStream.resume();
+    throw error;
+  }
+  /* Note: this returns UploadedObjectInfo */
+  const peeked = await peekStreamForEmpty(fileStream);
+  if (peeked.empty) {
+    /* Empty file: explicit single PUT with size=0 — multipart fails with
+     * "You must specify at least one part" on zero-byte streams. */
+    await minioClient.putObject(bucketName, objectName, Buffer.alloc(0), 0, metaData);
+  } else {
+    await minioClient.putObject(bucketName, objectName, peeked.body, undefined, metaData);
+  }
+  if (existingFileId != null) {
+    // Retire every extension-keyed sibling left by older replacement behavior.
+    // Concurrent replacement writers share objectName and never delete it.
+    for (const sibling of await objectResolver.listFresh(session_id, fileId)) {
+      if (sibling === objectName) continue;
+      await minioClient.removeObject(bucketName, sibling);
+      await objectResolver.forget(session_id, fileId, sibling);
+    }
+  }
+  await objectResolver.remember(session_id, fileId, objectName);
+  logger.info(`[${INSTANCE_ID}] File ID: ${fileId} | Filename: ${filename} | Session key: ${sessionKey}`);
+  await recordUpload(redisClient, { sessionKey, session_id, fileId }, env.SESSION_CACHE_TTL);
+  fileUploads.inc();
+
+  return {
+    filename,
+    fileId,
+  };
+}
+
+app.get('/metrics', metricsHandler);
+
+app.get('/health', (_req: express.Request, res: express.Response) => {
+  res.status(200).json({ status: 'ok' });
+});
+
+app.get('/ready', async (_req: express.Request, res: express.Response) => {
+  const checks: { redis?: string; s3?: string; storage?: string } = {};
+  let healthy = true;
+
+  if (!storageInitialized) {
+    checks.storage = 'initializing';
+    healthy = false;
+  }
+
+  try {
+    await redisClient.ping();
+    checks.redis = 'ok';
+  } catch (error) {
+    logger.error('Readiness check failed - Redis:', { error });
+    checks.redis = 'error';
+    healthy = false;
+  }
+
+  if (storageInitialized) {
+    try {
+      await minioClient.bucketExists(bucketName);
+      checks.s3 = 'ok';
+    } catch (error) {
+      logger.error('Readiness check failed - S3:', { error });
+      checks.s3 = 'error';
+      healthy = false;
+    }
+  } else {
+    checks.s3 = 'pending';
+  }
+
+  if (healthy) {
+    res.status(200).json({ status: 'ready', checks });
+  } else {
+    res.status(503).json({ status: 'not ready', checks });
+  }
+});
+
+if (!internalServiceAuthEnabled()) {
+  logger.warn('CODEAPI_INTERNAL_SERVICE_TOKEN is not set; file object routes are unauthenticated');
+}
+
+app.use('/sessions', requireInternalServiceAuth);
+app.use(createStoreProbeRouter(redisClient, (error) => {
+  logger.warn('Store probe could not read Redis', { error });
+}));
+
+app.post('/sessions/:session_id/objects', async (req: express.Request, res: express.Response) => {
+  const { session_id } = req.params;
+  /** Request-level X-Read-Only flag — applies to every file in this batch.
+   *  See `uploadFile` for semantics (infrastructure inputs that callers
+   *  should not surface as generated artifacts). */
+  const readOnlyHeader = req.headers['x-read-only'];
+  const readOnly = typeof readOnlyHeader === 'string' && readOnlyHeader.toLowerCase() === 'true';
+  /** busboy with proper charset handling and preservePath so subdirectory
+   *  components survive (e.g. `pptx/editing.md`); default strips to basename. */
+  const busboy = b({
+    headers: req.headers,
+    defCharset: 'utf8',
+    defParamCharset: 'utf8',
+    preservePath: true,
+  });
+  const uploadPromises: Promise<t.UploadResult | null>[] = [];
+  /** Every part shares the request's session, so one unknown session fails them all. */
+  let sessionUnknown: UploadSessionUnknownError | undefined;
+
+  busboy.on('file', (fieldname: string, file: Readable, info: b.FileInfo) => {
+    const { filename: combinedFilename, encoding: _e, mimeType } = info;
+
+    // Handle the filename properly - it might be URL encoded
+    let decodedFilename: string;
+    try {
+      decodedFilename = decodeURIComponent(combinedFilename);
+    } catch (err) {
+      // If decoding fails, use the original filename
+      logger.warn(`Failed to decode filename, using original: ${combinedFilename}`, { error: err });
+      decodedFilename = combinedFilename;
+    }
+
+    const [fileId, ...filenameParts] = decodedFilename.split('___');
+    const filename = filenameParts.join('___');
+
+    logger.info(`[${INSTANCE_ID}] Processing file: ${filename} with ID: ${fileId}`);
+
+    const uploadPromise = uploadFile(session_id, file, filename, mimeType, fileId, readOnly).catch(err => {
+      if (err instanceof UploadSessionUnknownError) {
+        sessionUnknown ??= err;
+        return null;
+      }
+      logger.error(`[${INSTANCE_ID}] Error uploading file ${filename}:`, { error: err });
+      return null;
+    });
+    uploadPromises.push(uploadPromise);
+  });
+
+  busboy.on('finish', async () => {
+    try {
+      const results = await Promise.all(uploadPromises);
+      if (sessionUnknown) {
+        logger.error(`[${INSTANCE_ID}] ${sessionUnknown.message}`, { session_id });
+        return res.status(sessionUnknown.status).json(sessionUnknown.body);
+      }
+      const successfulUploads = results.filter((result): result is t.UploadResult => result !== null);
+
+      logger.info(`[${INSTANCE_ID}] Successfully uploaded ${successfulUploads.length} files for session ${session_id}`);
+
+      return res.status(200).json({
+        message: 'success',
+        storage_session_id: session_id,
+        files: successfulUploads
+      });
+    } catch (err) {
+      logger.error('Error processing uploads:', { error: err });
+      return res.status(500).send('Error uploading files.');
+    }
+  });
+
+  busboy.on('error', (error) => {
+    logger.error(`[${INSTANCE_ID}] Busboy error for session_id ${session_id}:`, error);
+    res.status(500).json({ error: 'Error processing upload' });
+  });
+
+  await pipeline(req, busboy);
+});
+
+app.put('/sessions/:session_id/objects/:fileId', async (req: express.Request, res: express.Response) => {
+  const { session_id, fileId } = req.params;
+  // Decode the filename from the header if it's URL encoded
+  const originalFilename = req.headers['x-original-filename'] as string;
+  let decodedFilename = '';
+
+  if (originalFilename) {
+    try {
+      decodedFilename = decodeURIComponent(originalFilename);
+    } catch (err) {
+      // If decoding fails, use the original filename
+      logger.warn(`Failed to decode filename header, using original: ${originalFilename}`, { error: err });
+      decodedFilename = originalFilename;
+    }
+  }
+
+  const mimeType = req.headers['content-type'] as string;
+  const readOnlyHeader = req.headers['x-read-only'];
+  const readOnly = typeof readOnlyHeader === 'string' && readOnlyHeader.toLowerCase() === 'true';
+
+  if (!decodedFilename || !mimeType) {
+    return res.status(400).json({ error: 'Missing required headers' });
+  }
+
+  try {
+    const result = await uploadFile(session_id, req, decodedFilename, mimeType, fileId, readOnly);
+    logger.info(`[${INSTANCE_ID}] File uploaded successfully: ${result.filename}`);
+    return res.status(200).json(result);
+  } catch (err) {
+    if (err instanceof UploadSessionUnknownError) {
+      logger.error(`[${INSTANCE_ID}] ${err.message}`, { session_id, fileId });
+      return res.status(err.status).json(err.body);
+    }
+    logger.error(`[${INSTANCE_ID}] Error uploading file ${decodedFilename}:`, { error: err });
+    return res.status(500).json({ error: 'Error uploading file.' });
+  }
+});
+
+/**
+ * Single-object metadata lookup. Returns the JSON shape callers
+ * (LibreChat's `getSessionInfo`) need to decide whether the object's
+ * underlying sandbox session is still alive — `lastModified` is the
+ * 23-hour-freshness signal the priming layer reads. Distinct from the
+ * binary-streaming GET below: that one returns the file bytes, not
+ * metadata. Keeping the two as separate routes lets the public
+ * service-api expose only the metadata variant under sessionAuth
+ * without conflating with the internal-only binary download.
+ */
+app.get('/sessions/:session_id/objects/:objectId/metadata', async (req, res) => {
+  const { session_id, objectId } = req.params;
+
+  try {
+    const resolved = await objectResolver.metadata(session_id, objectId);
+    if (!resolved) return res.status(404).json({ error: 'File not found' });
+    const { key: objectName, stat } = resolved;
+    const originalFilename = originalFilenameFromMetadata(stat.metaData);
+
+    return res.status(200).json({
+      name: objectName,
+      version: stat.metaData?.['codeapi-version'],
+      ...(originalFilename ? { originalFilename } : {}),
+      size: stat.size,
+      lastModified: stat.lastModified,
+      etag: stat.etag,
+      contentType: stat.metaData?.['content-type'] ?? 'application/octet-stream',
+      readOnly: stat.metaData?.['read-only'] === 'true',
+    });
+  } catch (err) {
+    logger.error('Error fetching object metadata:', { error: err, session_id, objectId, bucketName });
+    return res.status(500).json({
+      error: 'Error fetching object metadata',
+      details: (err as Error | undefined)?.message,
+    });
+  }
+});
+
+app.get('/sessions/:session_id/objects/:objectId', async (req, res) => {
+  const { session_id, objectId } = req.params;
+  let objectName: string | undefined;
+
+  try {
+    objectName = await objectResolver.resolve(session_id, objectId);
+    if (!objectName) return res.status(404).json({ error: 'File not found' });
+    let dataStream: Readable;
+    try {
+      dataStream = await minioClient.getObject(bucketName, objectName);
+    } catch (error) {
+      const missing = ['NoSuchKey', 'NotFound', 'NoSuchObject'].includes((error as { code?: string }).code ?? '');
+      if (!missing) throw error;
+      objectName = await objectResolver.recover(session_id, objectId, objectName);
+      if (!objectName) return res.status(404).json({ error: 'File not found' });
+      dataStream = await minioClient.getObject(bucketName, objectName);
+    }
+    try {
+      const headers = (dataStream as Readable & { headers?: Record<string, string> }).headers ?? {};
+      if (!headers['x-amz-meta-codeapi-version'] || !headers['x-amz-meta-original-filename']) {
+        // Preserve legacy/S3-compatible metadata behavior without promoting a
+        // later HEAD's version marker onto bytes from an earlier GET.
+        const stat = await minioClient.statObject(bucketName, objectName);
+        if (headers.etag?.replace(/^"|"$/g, '') !== stat.etag) {
+          return res.status(409).json({ error: 'Input changed during metadata lookup' });
+        }
+        for (const [key, value] of Object.entries(stat.metaData ?? {})) {
+          if (key !== 'codeapi-version') headers[`x-amz-meta-${key}`] ??= value;
+        }
+      }
+      fileDownloads.inc();
+      await sendFileDownload(dataStream, res, req.header('x-codeapi-input-version'));
+    } finally {
+      dataStream.destroy();
+    }
+  } catch (err) {
+    logger.error('Error downloading file', { error: err, session_id, objectId });
+    const missing = ['NoSuchKey', 'NotFound', 'NoSuchObject'].includes((err as { code?: string }).code ?? '');
+    // A locator that no longer names bytes must not shadow a replacement object
+    // published for the same identity until the index TTL expires.
+    if (missing && objectName) await forgetObjectKey(session_id, objectId, objectName);
+    if (!res.headersSent && !res.destroyed) {
+      return res.status(missing ? 404 : 500).json({ error: 'Error downloading file' });
+    }
+  }
+});
+
+/**
+ * Extracts session_id and file_id from object name (format: {session_id}/{file_id}.ext)
+ */
+function parseObjectName(objectName: string | undefined): { session_id: string; file_id: string } | null {
+  if (objectName == null || objectName === '') return null;
+  const canonicalId = canonicalObjectId(objectName);
+  if (canonicalId != null) {
+    return { session_id: objectName.split('/', 1)[0], file_id: canonicalId };
+  }
+  const parts = objectName.split('/');
+  if (parts.length < 2) return null;
+  const session_id = parts[0];
+  const file_id = legacyObjectId(objectName, session_id);
+  if (file_id == null) return null;
+  return { session_id, file_id };
+}
+
+const detailLevels: Record<t.DetailLevel | string, (obj: BucketItem) => Promise<t.ObjectTypes | Partial<t.ObjectTypes>>> = {
+  simple: async (obj: BucketItem): Promise<Partial<t.SimpleObject>> => obj.name ?? '',
+  summary: async (obj: BucketItem): Promise<Partial<t.SummaryObject>> => ({
+    name: obj.name,
+    size: obj.size,
+    lastModified: obj.lastModified,
+    etag: obj.etag
+  }),
+  full: async (obj: BucketItem): Promise<Partial<t.FullObject>> => {
+    const stat = await minioClient.statObject(bucketName, obj.name ?? '');
+    // Decode original filename for consistent plain text response
+    const originalFilename = decodeOriginalFilename(stat.metaData, path.basename(obj.name ?? ''));
+    return {
+      name: obj.name,
+      size: obj.size,
+      lastModified: obj.lastModified,
+      etag: obj.etag,
+      metadata: {
+        ...stat.metaData,
+        // Provide decoded filename for client convenience (standardized)
+        'original-filename': originalFilename,
+        'original-filename-encoded': 'none'  // Indicate it's already decoded
+      },
+      versionId: stat.versionId,
+      contentType: stat.metaData['content-type'] ?? 'application/octet-stream'
+    };
+  },
+  // New normalized detail level - returns self-contained file references
+  // Ideal for clients that need to pass files to subsequent requests
+  normalized: async (obj: BucketItem): Promise<Record<string, unknown>> => {
+    const stat = await minioClient.statObject(bucketName, obj.name ?? '');
+    const originalFilename = decodeOriginalFilename(stat.metaData, path.basename(obj.name ?? ''));
+    const parsed = parseObjectName(obj.name);
+
+    const result: Record<string, unknown> = {
+      id: parsed?.file_id ?? path.basename(obj.name ?? '').replace(/\.[^.]+$/, ''),
+      name: originalFilename,
+      storage_session_id: parsed?.session_id ?? '',
+      size: obj.size,
+      contentType: stat.metaData['content-type'] ?? 'application/octet-stream',
+      lastModified: obj.lastModified,
+    };
+    if (stat.metaData['read-only'] === 'true') {
+      result.read_only = true;
+    }
+    return result;
+  }
+};
+
+app.get('/sessions/:session_id/objects', async (req, res) => {
+  const { session_id } = req.params;
+  const { detail = 'simple' } = req.query;
+
+  try {
+    const stream = minioClient.listObjects(bucketName, `${session_id}/`, true);
+    const getDetail = detailLevels[detail as string] ?? detailLevels.simple;
+    const objects = await mapObjectDetails(stream, getDetail, env.FILE_METADATA_CONCURRENCY);
+
+    res.json(objects);
+  } catch (err) {
+    logger.error('Error listing objects:', { error: err, session_id });
+    return res.status(500).send('Error listing objects');
+  }
+});
+
+app.delete('/sessions/:session_id/objects/:fileId', async (req, res) => {
+  const { session_id, fileId } = req.params;
+
+  try {
+    const objectNames = await objectResolver.listFresh(session_id, fileId);
+
+    if (objectNames.length === 0) {
+      logger.warn('File not found for deletion', { session_id, fileId, bucketName });
+      return res.status(404).json({
+        error: 'File not found',
+        details: 'No matching file found for deletion',
+        session_id,
+        fileId,
+        bucketName
+      });
+    }
+
+    for (const objectName of objectNames) {
+      await minioClient.removeObject(bucketName, objectName);
+      await forgetObjectKey(session_id, fileId, objectName);
+    }
+    logger.info(`[${INSTANCE_ID}] File identity deleted successfully`, { session_id, fileId, objectNames });
+    return res.status(200).json({
+      message: 'File deleted successfully',
+      session_id,
+      fileId
+    });
+
+  } catch (err) {
+    logger.error('Error deleting file:', err);
+    return res.status(500).json({
+      error: 'Error deleting file',
+    });
+  }
+});
+
+const port = Number(process.env.FILE_SERVER_PORT ?? 3000);
+/** Optional bind address. Deployments where only the co-located service-api
+ *  should reach the file server (push-model sandbox backends fetch input
+ *  bytes server-side) set this to 127.0.0.1 so the object routes are never
+ *  network-exposed. Unset preserves the historical all-interfaces bind. */
+const host = process.env.FILE_SERVER_HOST;
+let server: ReturnType<typeof app.listen> | undefined;
+let shuttingDown = false;
+
+async function startServer(): Promise<void> {
+  try {
+    await initializeStorage();
+    const onListen = () => {
+      logger.info(`[${INSTANCE_ID}] Server running on ${host ?? '*'}:${port}`);
+    };
+    server = host ? app.listen(port, host, onListen) : app.listen(port, onListen);
+  } catch (err) {
+    logger.error('Critical: Could not initialize storage', { error: err });
+    process.exit(1);
+  }
+}
+
+function closeHttpServer(): Promise<void> {
+  if (!server) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    server?.close((error) => {
+      if (error) reject(error);
+      else resolve();
+    });
+  });
+}
+
+async function shutdown(): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info(`[${INSTANCE_ID}] Shutting down file server...`);
+  try {
+    await closeHttpServer();
+    await redisClient.quit();
+    try {
+      await shutdownTelemetry();
+    } catch (telemetryError) {
+      logger.warn(`[${INSTANCE_ID}] OpenTelemetry shutdown failed`, { error: telemetryError });
+    }
+    process.exit(0);
+  } catch (error) {
+    logger.error(`[${INSTANCE_ID}] File server shutdown failed`, { error });
+    try {
+      await shutdownTelemetry();
+    } catch (telemetryError) {
+      logger.warn(`[${INSTANCE_ID}] OpenTelemetry shutdown failed`, { error: telemetryError });
+    }
+    process.exit(1);
+  }
+}
+
+startServer();
+
+process.on('SIGTERM', () => void shutdown());
+process.on('SIGINT', () => void shutdown());
+
+process.on('uncaughtException', (error) => {
+  logger.error('Uncaught Exception', { error });
+});
+
+process.on('unhandledRejection', (reason, promise) => {
+  logger.error('Unhandled Rejection', { reason, promise });
+});

@@ -1,0 +1,25 @@
+# Standalone, temporary rendering test; not part of LibreChat/CodeAPI deployment.
+services:
+  renderer:
+    # Official Gotenberg 9.16.0 LibreOffice-only image, verified in the registry.
+    image: gotenberg/gotenberg@sha256:688e1574bc4506aef9d4b9dafbbbbdee33f5e6e8b8684e212559675f67a38467
+    command:
+      - gotenberg
+      - --api-disable-download-from=true
+      - --webhook-disable=true
+    # Internal-only networks do not publish ports; Linux host uses container IP:3000.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:3000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+networks:
+  default:
+    internal: true

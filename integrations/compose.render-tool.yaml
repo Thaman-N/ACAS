@@ -1,0 +1,42 @@
+# Opt-in native document rendering deployment.
+# Use after docker-compose.yml and compose.acas.yaml; build the application image
+# from the repository root first (`sudo docker build -t acas-librechat:local .`).
+# Roll back by omitting this overlay: compose.acas.yaml keeps the pinned prebuilt API.
+services:
+  api:
+    # Cross-turn citation RESOLUTION fix (2026-12-22, Option B: conversation-unique server
+    # ordinals stamped into artifacts + conversation-wide frontend resolution map;
+    # includes binding fix + Part B + Part C instructions).
+    # Rollback chain: acas-librechat:cite-cross-turn-fix-20261222T091807Z (sha d7766b7c96a6),
+    # acas-librechat:cite-compliance-fix-20261222T085112Z (sha 807642ab302a),
+    # acas-librechat:cite-binding-fix-20261222T070243Z (sha 96182205f26d), then
+    # acas-librechat:local (sha256:f3572f12588666cdfeb9475bd4e12cf75fdba28e908b2f7e44a34fb42455961b).
+    image: acas-librechat:cite-conv-resolution-20261222T094819Z
+    pull_policy: never
+    networks:
+      - default
+      - render_net
+  renderer:
+    # Official Gotenberg 9.16.0 LibreOffice-only image, verified in the registry.
+    image: gotenberg/gotenberg@sha256:688e1574bc4506aef9d4b9dafbbbbdee33f5e6e8b8684e212559675f67a38467
+    command:
+      - gotenberg
+      - --api-disable-download-from=true
+      - --webhook-disable=true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:3000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    networks:
+      - render_net
+networks:
+  render_net:
+    internal: true

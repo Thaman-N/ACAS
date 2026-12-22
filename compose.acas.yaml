@@ -1,0 +1,36 @@
+# Use with: docker compose -f docker-compose.yml -f compose.acas.yaml up -d
+# Requires Docker Compose 2.24.4+ for !override.
+services:
+  api:
+    image: registry.librechat.ai/librechat-ai/librechat:v0.8.9@sha256:4a3967a47031c1fdba8302a6a341be7671101e40b617f7934ba25aac69fcea2b
+    ports: !override
+      - "127.0.0.1:${PORT:-3080}:${PORT:-3080}"
+    environment:
+      - TRUST_PROXY=0
+    volumes:
+      - type: bind
+        source: ./librechat.acas.yaml
+        target: /app/librechat.yaml
+        read_only: true
+  admin-panel:
+    image: registry.librechat.ai/librechat-ai/librechat-admin-panel@sha256:82b854f1fac63543b93ec0c8e80bd51fd0b1ed9a5cf6aefbbab6fafd0be77367
+    ports: !override
+      - "127.0.0.1:${ADMIN_PANEL_PORT:-3000}:3000"
+  rag_api:
+    # Assignment G (2026-12-21): reviewed no-text-ingestion fix candidate, promoted
+    # RAG-only. Exact image ID sha256:3b20e80e7dc996538754e30e92109f4bd19f01ecdbb16816f18392faa49f2cdb
+    # (reviewed source SHA 91b9892a064fafafd96ced5ae60d78161f13b7f5ca30b53ed4bbd0dc7c90bc89).
+    # Rollback reference (pre-G): registry.librechat.ai/librechat-ai/librechat-rag-api-dev-lite@sha256:c9d23bc3ae380676d6c502e4a8357b55b6fb10f17d580c165084982e68f5d040
+    image: acas-rag-api:empty-ingestion-fix-20261221T183622Z
+    pull_policy: never
+    # Assignment E zero-billing embeddings (2026-12-21): local Ollama runtime only.
+    # Fail-closed: OpenAI embedding key vars are cleared for rag_api so a
+    # wrong/default provider branch cannot bill OpenAI. Requires the
+    # integrations/compose.embeddings.yaml overlay (service `embeddings`);
+    # omitting it makes embedding calls fail, never fall back to a paid route.
+    environment:
+      EMBEDDINGS_PROVIDER: "ollama"
+      EMBEDDINGS_MODEL: "qwen3-embedding:0.6b"
+      OLLAMA_BASE_URL: "http://embeddings:11434"
+      OPENAI_API_KEY: ""
+      RAG_OPENAI_API_KEY: ""
