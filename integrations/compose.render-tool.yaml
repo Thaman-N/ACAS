@@ -25,8 +25,12 @@ services:
     # hovercard's dedicated pages row ("Pages: 2" shown twice).
     # Chip left-padding removal on top: file chip drops pl (leftover icon space);
     # name now starts at the left border, right padding unchanged.
-    # Rollback: acas-librechat:cite-hovercard-snippet-20261222T122014Z (sha 3f315ef886ea), then the chain below.
-    image: acas-librechat:cite-chip-no-left-pad-20261222T122447Z
+    # Chip ellipsis fix on top: label wrapped in a min-w-0 truncating span so
+    # text-overflow actually renders "…" (it cannot work on a bare text node in
+    # an inline-flex chip — that was the permanent mid-glyph cutoff); symmetric
+    # px-2 padding restored.
+    # Rollback: acas-librechat:cite-chip-no-left-pad-20261222T122447Z (sha 0b11676ea368), then the chain below.
+    image: acas-librechat:cite-chip-ellipsis-20261222T122854Z
     pull_policy: never
     networks:
       - default

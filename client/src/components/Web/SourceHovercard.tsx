@@ -134,14 +134,16 @@ export function SourceHovercard({
               isFile ? (
                 <button
                   onClick={handleFileClick}
-                  className="border-border-heavy bg-surface-secondary text-text-primary hover:bg-surface-hover ms-1 inline-flex h-5 max-w-36 items-center overflow-hidden rounded-xl border pr-2 text-xs font-medium text-ellipsis whitespace-nowrap no-underline transition-colors"
+                  className="border-border-heavy bg-surface-secondary text-text-primary hover:bg-surface-hover ms-1 inline-flex h-5 max-w-36 items-center rounded-xl border px-2 text-xs font-medium no-underline transition-colors"
                   onMouseEnter={onMouseEnter}
                   onMouseLeave={onMouseLeave}
                   title={
                     isLocalFile ? localize('com_sources_download_local_unavailable') : undefined
                   }
                 >
-                  {label}
+                  <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
+                    {label}
+                  </span>
                 </button>
               ) : (
                 <a
