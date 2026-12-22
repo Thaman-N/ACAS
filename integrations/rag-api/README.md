@@ -7,6 +7,26 @@ success receipt (`status: true`, `ids: []`) and the application recorded it as
 
 **Status: DEPLOYED (Assignment G, 2026-12-21).** rag_api runs this exact overlay: image `acas-rag-api:empty-ingestion-fix-20261221T183622Z` = `sha256:3b20e80e7dc996538754e30e92109f4bd19f01ecdbb16816f18392faa49f2cdb`, running source SHA `91b9892a064fafafd96ced5ae60d78161f13b7f5ca30b53ed4bbd0dc7c90bc89`. Rollout evidence: [G report](../../docs/superpowers/reviews/2026-12-21-empty-ingestion-rollout.md); fix evidence: [F report](../../docs/superpowers/reviews/2026-12-21-empty-ingestion-fix.md). No pipeline tuning or additional source fixes are included.
 
+## Follow-up fix (2026-12-22): store-error false-success receipts
+
+`store_data_in_vector_db` returns a truthy error dict
+(`{"message": "An error occurred while adding documents.", "error": str(e)}`)
+when storage fails. `/local/embed` checked only `if result:` and `/embed-upload`
+checked only `if not result:`, so a storage failure was acknowledged with an
+HTTP 200 `status: true` receipt. `/embed` already inspected `"error" in result`
+and was not affected. Fix: the two lagging callers now reject error dicts
+exactly like `/embed` (two one-line condition changes; the shared function's
+contract is unchanged). Regressions: `tests/test_store_error_receipt.py`
+(4 tests; RED on the unmodified pinned source: the two error tests fail with
+the 200 receipt, GREEN with the overlay: 16/16 for the whole directory).
+
+**Impact note:** every app embedding path (strategies.js handleFileUpload,
+provision.js, process.js) funnels through `uploadVectors`
+(api/server/services/Files/VectorDB/crud.js), which posts to `/embed` only —
+the app-facing route already failed honestly. `/local/embed` and
+`/embed-upload` have no callers in this repo; the bug was latent in the
+service contract (any direct/future caller would have false-succeeded).
+
 ## Provenance
 
 - Upstream base image (pre-G production; current production adds the reviewed overlay):

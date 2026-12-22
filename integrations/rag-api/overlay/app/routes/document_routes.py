@@ -1171,7 +1171,7 @@ async def embed_local_file(
             temp_file_path=file_path,
         )
 
-        if result:
+        if result and "error" not in result:
             return {
                 "status": True,
                 "file_id": document.file_id,
@@ -1447,7 +1447,7 @@ async def embed_file_upload(
             temp_file_path=validated_temp_file_path,
         )
 
-        if not result:
+        if not result or "error" in result:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to process/store the file data.",
