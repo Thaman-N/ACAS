@@ -18,8 +18,10 @@ services:
     # Office-render preview on top: GET /api/files/render/:file_id renders stored
     # docx/pptx to PDF via the Gotenberg renderer (same ACL as download); the preview
     # dialog shows the rendered PDF in the same iframe PDFs use.
-    # Rollback: acas-librechat:preview-mime-fix-20261222T112442Z (sha 0288b1303319), then the chain below.
-    image: acas-librechat:office-render-preview-20261222T113957Z
+    # Chip icon removal on top: file citation chips no longer render the generic
+    # hardcoded FileText icon (same icon for every file type); text-only like web chips.
+    # Rollback: acas-librechat:office-render-preview-20261222T113957Z (sha a53501b33fc6), then the chain below.
+    image: acas-librechat:cite-chip-no-icon-20261222T120308Z
     pull_policy: never
     networks:
       - default
