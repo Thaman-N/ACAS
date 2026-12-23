@@ -1157,6 +1157,7 @@ function localTextReadResult(
   path: string,
   content: string,
   header = '',
+  artifact?: unknown,
 ): ToolExecuteResult {
   const args = tc.args as ReadFileRangeArguments;
   const range =
@@ -1164,7 +1165,7 @@ function localTextReadResult(
       ? undefined
       : resolveReadFileRange(args);
   if (range === null) return errorResult(tc, READ_FILE_RANGE_ERROR);
-  return successResult(tc, header + formatReadFileText(content, path, range));
+  return successResult(tc, header + formatReadFileText(content, path, range), artifact);
 }
 
 type AuthoringSkill = NonNullable<
@@ -4988,6 +4989,7 @@ async function handleReadFileCall(
      * Failures degrade gracefully: the SKILL.md body is still returned with
      * a note, since the body itself already passed content filtering. */
     let skillMdContent = skill.body;
+    let primeArtifact: unknown | undefined;
     if (codeEnvAvailable && skill.fileCount > 0) {
       const { result: primeResult } = await primeSkillFilesIntoCodeEnv({
         skill,
@@ -5006,7 +5008,24 @@ async function handleReadFileCall(
         },
         {},
       );
-      if (!primeResult) {
+      if (primeResult) {
+        /* Build the same session artifact the skill tool handler returns.
+         * ToolNode reads artifact.session_id to bind subsequent bash_tool
+         * calls to the SAME code session the files were primed into —
+         * without it, bash_tool connects to a different (empty) session
+         * and the primed files are invisible. */
+        primeArtifact = {
+          session_id: primeResult.storage_session_id,
+          files: primeResult.files.map((f) => ({
+            id: f.id,
+            resource_id: f.resource_id,
+            name: f.name,
+            storage_session_id: f.storage_session_id,
+            kind: 'skill',
+            version: skill.version,
+          })),
+        };
+      } else {
         skillMdContent +=
           `\n\nNote: this skill's bundled files could not be loaded into the code environment ` +
           `(upload failed or was rate-limited). Paths under /mnt/data/${SKILL_FILE_PREFIX}${skill.name}/ ` +
@@ -5014,7 +5033,7 @@ async function handleReadFileCall(
       }
     }
 
-    return localTextReadResult(tc, args.path, skillMdContent, `File: ${args.path}\n\n`);
+    return localTextReadResult(tc, args.path, skillMdContent, `File: ${args.path}\n\n`, primeArtifact);
   }
 
   /* Bundled skill files are primed into the sandbox under the `skills/`
