@@ -1,6 +1,6 @@
 # ACAS Scope — What We Cut, What We Defer, What We Keep
 
-Last updated: 2026-12-23
+Last updated: 2026-12-23 (fork divergence analysis added)
 
 This document records scope decisions for the ACAS project (open-source Harvey.ai on LibreChat).
 The source feature inventory is `features.md` (Harvey.ai platform sections 1–9).
@@ -86,7 +86,7 @@ Deferred but not dismissed — if it turns out to be simple wiring, could pull f
 |---|---|
 | 2.1 Multi-step, tools, ask user | ✅ HAVE |
 | 2.1 Background, parallel, scheduling | ✅ HAVE — schedules verified 2026-12-23 |
-| 2.2 Plan preview/edit/approve | ❌ MISSING — **item 4** |
+| 2.2 Plan preview/edit/approve | ⚠️ PARTIAL — first-tool gate + bypass toggle shipped 2026-12-23 (lightweight alternative, not full plan preview) |
 | 2.2 Follow progress, review steps | ✅ HAVE |
 | 2.3 Manual model selection | ✅ HAVE |
 | 2.4 Documents, images | ✅ HAVE |
@@ -117,7 +117,11 @@ Config in `librechat.acas.yaml` (uncommitted).
 1. ~~**Item 1** — Verify Memory~~ **DONE 2026-12-23**
 2. ~~**Item 2** — §2.5 skill mechanism test~~ **DONE 2026-12-23**
 3. ~~**Item 3** — Per-change accept/reject UI~~ **DONE 2026-12-23**
-4. **Item 4** — Plan preview/approval UI (§2.2). **DEFERRED 2026-12-23** — see findings below.
+4. ~~**Item 4** — Plan preview/approval UI~~ **RESOLVED 2026-12-23** — Shipped lightweight
+   alternative instead of full Option C: first-tool gate (config-based hook, `a1e31ad`) +
+   bypass toggle (shield icon, `2d4dc56`). Code-enforced pause-before-tools with user
+   escape hatch. Not a plan *preview* — user sees first tool call's args. See "Item 4
+   Resolution" in Fork Divergence section below.
 5. ~~**Item 5** — Schedules/background verify~~ **DONE 2026-12-23** — Enabled via `interface.schedules: true` + `SCHEDULES_SINGLE_PROCESS=true`. CRUD + fire-now live-verified: created schedule, fired, agent responded, cleaned up.
 6. ~~**Item 6** — Folders within Projects~~ **DONE 2026-12-23** — LibreChat already had the full tags backend (CRUD + assign + filter). Built the missing UI: TagEditDialog, menu item in ProjectChatOptions, tag badges on project rows. Deployed `acas-librechat:tag-folders-20261223T112800Z`.
 7. **Item 7** — Scale + OCR (§3.2). ANN index for thousands of files, OCR for scanned PDFs.
@@ -184,3 +188,83 @@ build for a portfolio project. Revisit if:
 - **Pipeline work is worker-authorized** in naive/basic/working style ("2024 RAG tutorial" level).
 - **No Mistral/Vibe trailers on commits.** Owner manages git personally.
 - **Zero paid API calls.** Free route: `nvidia/nemotron-3.5-super-vl:free` via OpenRouter.
+
+---
+
+## Fork Divergence — How Much We Modified LibreChat
+
+Last analyzed: 2026-12-23. **66 files, +3,840 / −129 lines** from upstream v0.8.9 baseline
+(`9b17454`). Full diffstat: `git diff --stat 9b17454..v1 -- ':!vendor' ':!*.pyc' ':!package-lock.json'`.
+
+### Bucket 1: Zero Divergence (~55% of changes)
+
+New files, config, tests, docs. Upstream could merge tomorrow and none of this conflicts.
+
+- `config/hooks/first-tool-gate.js` — new hook module, loaded via existing config mechanism
+- `packages/api/src/files/revisions.ts` (336 lines) — new tracked-changes engine
+- `api/scripts/revisions.py` (325 lines) — new Python script
+- `client/src/components/Chat/BypassToolApproval.tsx` — new component
+- `client/src/components/Conversations/TagEditDialog.tsx` — new dialog
+- `client/src/store/bypassToolApproval.ts` — new Jotai atom
+- All `*.spec.ts` / `*.test.js` files — new tests
+- `librechat.acas.yaml`, `compose.acas.yaml`, `integrations/compose.render-tool.yaml` — config only
+- `scope.md`, `NEXT.md`, `docs/`, `docs/pipelines-overview.svg` — documentation
+
+### Bucket 2: Additive Modifications (~35%)
+
+Existing files extended with new optional code paths. Existing behavior unchanged when
+the new path isn't triggered. Could conflict on upstream merge only if upstream rewrites
+the same functions.
+
+| File | What we added |
+|---|---|
+| `api/server/routes/files/files.js` | +148: new `/revisions/:id` and `/render/:id` routes appended to existing router |
+| `client/.../FilePreviewDialog.tsx` | +237: "Tracked Changes" toggle section, hidden unless docx with revisions |
+| `packages/api/src/agents/run.ts` | +15: `bypassToolApproval` param (default false), citation tracker promise |
+| `packages/api/src/agents/handlers.ts` | +237: skill auto-prime wired into existing `handleReadFileCall` |
+| `packages/chat/src/react/chat/host.tsx` | +2: `getBypassToolApproval()` on `TurnServices` interface |
+| `packages/data-provider/src/types.ts` | +4: optional `bypassToolApproval` field on `TPayload`/`TSubmission` |
+| `client/src/components/Chat/Header.tsx` | +2: render `<BypassToolApproval />` |
+| `client/src/locales/en/translation.json` | +24: new locale keys (appended, nothing removed) |
+
+### Bucket 3: Behavioral Fixes to Existing Code (~10%)
+
+The ones that actually change how LibreChat behaves. All are bug fixes, not feature changes.
+If upstream fixes the same bugs, our patches become redundant and can be dropped.
+
+| Fix | Files | What was broken |
+|---|---|---|
+| Citation ordinal uniqueness | `api/server/services/Files/Citations/index.js`, `packages/api/src/files/rag/handler.ts` | Parallel `file_search` calls got duplicate citation ordinals |
+| Cross-turn citation resolution | `packages/chat/.../useSearchResultsByTurn.ts` | Citations from earlier turns didn't resolve on follow-ups |
+| OOXML mime preview | `packages/chat/src/core/parts/preview.ts` | `mime.includes('xml')` matched "openxmlformats" → binary docx shown as mojibake |
+| Hovercard "Pages: N" duplication | `client/src/components/Web/SourceHovercard.tsx` | Pages string in snippet AND dedicated row |
+| Chip icon/padding/ellipsis | `FilePreviewDialog.tsx`, chip components | Cosmetic: generic icon on all types, asymmetric padding |
+| RAG store-error receipts | `integrations/rag-api/overlay/.../document_routes.py` | `/local/embed` returned HTTP 200 on storage failure |
+| Skill session artifact | `packages/api/src/agents/handlers.ts` | Files primed into sandbox session A invisible to `bash_tool` on session B |
+| Skill auto-prime + path note | `packages/api/src/agents/handlers.ts`, `skills.ts` | Reading SKILL.md didn't materialize script files in sandbox |
+
+### Risk Assessment
+
+**No existing LibreChat feature was removed or broken.** Every change is either a new file,
+an additive extension (new optional param, new route, new UI section), or a bug fix.
+
+Fork divergence risk is concentrated in Bucket 3 (~8-10 files). The bypass toggle
+(`createRun` param, `TurnServices` method) is the most architecturally intrusive change —
+it threads a new parameter through 6 files across 4 packages — but it's still additive:
+default is `false`, existing behavior unchanged.
+
+### Item 4 Resolution (supersedes DEFERRED above)
+
+Instead of the full ~1,350-line `present_plan` interrupt (Option C), shipped a lightweight
+alternative in two parts:
+
+1. **First-tool gate** (`a1e31ad`): Config-based `PreToolUse` hook pauses the first tool
+   call of each agent run for approval. Zero app code changes — hook module + YAML config
+   + compose volume mount. Subsequent tool calls auto-approve via `mode: bypass`.
+2. **Bypass toggle** (`2d4dc56`): Shield icon in chat header lets user skip all tool-approval
+   prompts. Jotai atom (localStorage) → `TurnServices` → `buildTurn` → `createPayload` →
+   `req.body.bypassToolApproval` → `createRun` skips HITL wiring entirely.
+
+This gives code-enforced pause-before-tools (not prompt-based) with an escape hatch for
+users who don't want the nuisance. Not a plan *preview* — the user sees the first tool
+call's args, not a human-readable plan — but it's the 80/20 of the feature.
