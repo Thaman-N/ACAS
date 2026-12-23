@@ -11,6 +11,30 @@ fileConfig:
   vectorOwnershipTrackingStart: "2026-12-21T16:39:04Z"
 
 endpoints:
+  agents:
+    # Explicit capabilities: runtime resolves endpoints.agents as undefined when
+    # this key is absent (verified 2026-12-23), which disables the memory
+    # capability gate. List mirrors defaultAgentCapabilities (config.ts) so
+    # existing tool behavior is unchanged; memory added for the Memory feature.
+    capabilities:
+      - deferred_tools
+      - execute_code
+      - file_search
+      - web_search
+      - artifacts
+      - subagents
+      - actions
+      - context
+      - skills
+      - memory
+      - ask_user_question
+      - tools
+      - ocr
+    # Pin citation defaults to the currently-effective code fallbacks
+    # (citations.ts: 0.45 / 30 / 5) so adding this section changes nothing else.
+    maxCitations: 30
+    maxCitationsPerFile: 5
+    minRelevanceScore: 0.45
   custom:
     - name: "OpenRouter"
       apiKey: "user_provided"
@@ -37,6 +61,16 @@ endpoints:
         fetch: false
       titleConvo: false
       modelDisplayLabel: "Qwen Local"
+
+# Memory (Harvey-style persistent preferences). CRUD + UI work by default;
+# the automatic memory agent (injects memories into answers + extracts new
+# ones after turns) requires this block. Uses the free OpenRouter model —
+# zero cost, synthetic data only in tests.
+memory:
+  agent:
+    enabled: true
+    provider: OpenRouter
+    model: nvidia/nemotron-3.5-super-vl:free
 
 documentRendering:
   enabled: true
