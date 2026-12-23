@@ -92,7 +92,7 @@ Deferred but not dismissed — if it turns out to be simple wiring, could pull f
 | 2.4 Documents, images | ✅ HAVE |
 | 2.5 Tracked changes accept/reject | ✅ HAVE (built + deployed) |
 | 2.5 Cited outputs, logged steps | ✅ HAVE |
-| 2.5 Presentations output | ❓ UNTESTED — pptx skill exists, never tested |
+| 2.5 Presentations output | ✅ HAVE — pptx skill verified 2026-12-23 |
 | 2.6 Agent builder | ✅ HAVE (LibreChat built-in) |
 | 2.6 Instruction/diagram views | ✅ HAVE — mermaid ^11.17.2 already installed |
 | 2.7 Vault contents, memory | ✅ HAVE |
@@ -122,7 +122,7 @@ Config in `librechat.acas.yaml` (uncommitted).
 6. ~~**Item 6** — Folders within Projects~~ **DONE 2026-12-23** — LibreChat already had the full tags backend (CRUD + assign + filter). Built the missing UI: TagEditDialog, menu item in ProjectChatOptions, tag badges on project rows. Deployed `acas-librechat:tag-folders-20261223T112800Z`.
 7. **Item 7** — Scale + OCR (§3.2). ANN index for thousands of files, OCR for scanned PDFs.
    Naive/basic "2024 RAG tutorial" style is fine — worker-authorized.
-8. **Bonus** — pptx skill end-to-end test (§2.5). Skill exists (57 files), never tested like docx.
+8. ~~**Bonus** — pptx skill end-to-end test~~ **DONE 2026-12-23** — PASS. slide_text.py extracted all text from 2-slide fixture. python-pptx available in sandbox. Auto-prime + path note worked.
 
 ---
 
