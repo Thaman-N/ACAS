@@ -17,6 +17,7 @@ import useGetConversation from '~/hooks/Conversations/useGetConversation';
 import useDiscardPastedFiles from '~/hooks/Files/useDiscardPastedFiles';
 import useCodeApprovalMode from '~/hooks/Agents/useCodeApprovalMode';
 import useSetFilesToDelete from '~/hooks/Files/useSetFilesToDelete';
+import { bypassToolApprovalAtom } from '~/store/bypassToolApproval';
 import { useAgentsMapContext } from '~/Providers/AgentsMapContext';
 import { useChatSettings } from '~/Providers/ChatSettingsContext';
 import useCodeWorkspace from '~/hooks/Agents/useCodeWorkspace';
@@ -91,6 +92,7 @@ export default function useTurnServices({
       approval: codeReaders.current.approval(),
       latest: getConversation(),
     }),
+    getBypassToolApproval: () => store.get(bypassToolApprovalAtom),
     openNewChat: (path) => {
       requestChatFocus();
       navigate(path);

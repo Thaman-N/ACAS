@@ -166,6 +166,8 @@ export type TPayload = Partial<TMessage> &
     manualSkills?: string[];
     /** Conversation-scoped preference for code tool approval behavior. */
     codeApprovalMode?: CodeApprovalMode;
+    /** When true, skip tool-approval prompts for this turn (user opted out via UI toggle). */
+    bypassToolApproval?: boolean;
     /** Immutable conversation choice for attached code execution. */
     codeEnvironmentMode?: CodeEnvironmentMode;
     /** Conversation-selected workspaces, with at most one binding per environment. */
@@ -251,6 +253,8 @@ export type TSubmission = {
   manualSkills?: string[];
   /** Conversation-scoped preference for code tool approval behavior. */
   codeApprovalMode?: CodeApprovalMode;
+  /** When true, skip tool-approval prompts for this turn (user opted out via UI toggle). */
+  bypassToolApproval?: boolean;
   /** Immutable conversation choice for attached code execution. */
   codeEnvironmentMode?: CodeEnvironmentMode;
   /** Conversation-selected workspaces, with at most one binding per environment. */

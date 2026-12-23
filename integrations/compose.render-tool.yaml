@@ -41,7 +41,12 @@ services:
     # an inline-flex chip — that was the permanent mid-glyph cutoff); symmetric
     # px-2 padding restored.
     # Rollback: acas-librechat:cite-chip-no-left-pad-20261222T122447Z (sha 0b11676ea368), then the chain below.
-    image: acas-librechat:tag-folders-20261223T112800Z
+    # Bypass tool-approval toggle on top: shield icon in chat header lets user skip
+    # tool-approval prompts. Frontend Jotai atom (localStorage-persisted) → TSubmission →
+    # createPayload → req.body.bypassToolApproval → createRun skips HITL wiring entirely.
+    # Backend: RequestBody.bypassToolApproval, createRun param, client.js call sites.
+    # Rollback: acas-librechat:tag-folders-20261223T112800Z
+    image: acas-librechat:bypass-toggle-20261223T122557Z
     pull_policy: never
     networks:
       - default

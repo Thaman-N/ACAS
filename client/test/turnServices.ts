@@ -22,6 +22,7 @@ export const createTestTurnServices = (): TurnServices => ({
     approval: { conversation: null, reachable: { agents: [], complete: true } },
     latest: null,
   }),
+  getBypassToolApproval: () => false,
   openNewChat: jest.fn(),
   releaseFiles: jest.fn(),
   clearFilesToDelete: jest.fn(),

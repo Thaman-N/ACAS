@@ -57,6 +57,8 @@ export type BuildTurnInput = {
   manualSkills: string[];
   quotes: string[];
   reasoningOverride: TMessage['reasoningOverride'];
+  /** When true, skip tool-approval prompts for this turn (user opted out via UI toggle). */
+  bypassToolApproval?: boolean;
   code: {
     approvalMode: TSubmission['codeApprovalMode'];
     latestApprovalMode?: TConversation['codeApprovalMode'];
@@ -115,6 +117,7 @@ export function buildTurn({
   manualSkills,
   quotes,
   reasoningOverride,
+  bypassToolApproval,
   code,
   conversationId: resolvedConversationId,
 }: BuildTurnInput): BuiltTurn {
@@ -459,6 +462,7 @@ export function buildTurn({
     addedConvo,
     manualSkills: manualSkills.length > 0 ? manualSkills : undefined,
     codeApprovalMode,
+    bypassToolApproval,
     codeEnvironmentMode,
     codeWorkspaces,
     clientRequestId,

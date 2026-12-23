@@ -13,6 +13,7 @@ import { OpenSidebar, PresetsMenu, NewChat, HeaderMenu } from './Menus';
 import { TemporaryChat, TemporaryChatIndicator } from './TemporaryChat';
 import useDrawerViewport from '~/hooks/Nav/useDrawerViewport';
 import ModelSelector from './Menus/Endpoints/ModelSelector';
+import { BypassToolApproval } from './BypassToolApproval';
 import { BackgroundTasksButton } from './BackgroundTasks';
 import { isCodeConversation } from './PullRequest/code';
 import { TraceButton, useTraceControl } from './Trace';
@@ -158,6 +159,7 @@ function Header({
         )}
         <div className={cn('items-center gap-2', isSmallScreen ? 'hidden' : 'flex')}>
           {trace.show && <TraceButton onClick={trace.open} />}
+          <BypassToolApproval />
           <ExportAndShareMenu
             isSharedButtonEnabled={startupConfig?.sharedLinksEnabled ?? false}
             readOnly={readOnly}

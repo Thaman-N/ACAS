@@ -29,6 +29,7 @@ export const createTurnServices = (overrides: Partial<TurnServices> = {}): TurnS
   getUserKey: () => undefined,
   getRouteProjectId: () => null,
   readCodeInputs: () => createTurnCodeInputs(),
+  getBypassToolApproval: () => false,
   openNewChat: jest.fn(),
   releaseFiles: jest.fn(),
   clearFilesToDelete: jest.fn(),

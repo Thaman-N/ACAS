@@ -306,6 +306,7 @@ export function useTurns(
       manualSkills,
       quotes,
       reasoningOverride,
+      bypassToolApproval: services.getBypassToolApproval(),
       code: codeDecision.code,
     });
     const { submission, currentMsg, initialResponse, submissionMessages, fileEffects } = turn;

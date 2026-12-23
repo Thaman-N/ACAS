@@ -2316,6 +2316,7 @@ export async function createRun({
   activityPhase,
   eventActorCheckpointing = false,
   hitlCapable = false,
+  bypassToolApproval = false,
   resolvedToolApprovalHooks,
   toolApprovalStorage,
   reviewedToolApprovals,
@@ -2467,6 +2468,8 @@ export async function createRun({
    * blocks `ask` decisions rather than pausing a run with no resume surface.
    */
   hitlCapable?: boolean;
+  /** When true, skip tool-approval HITL wiring entirely — no policy hooks, no prompts. */
+  bypassToolApproval?: boolean;
   /**
    * Request-scoped approval hooks already resolved by the scheduled-run admission guard.
    * Reuse them here so a context-aware factory is evaluated exactly once for the run.
@@ -2959,10 +2962,14 @@ export async function createRun({
    */
   // Resolve the effective policy through the single seam so BYOM defaults and
   // future persisted per-agent / per-skill sources do not leak into this call site.
-  const toolApprovalPolicy = resolveToolApprovalPolicy({
-    endpoint: agentsEndpointConfig?.toolApproval,
-    attachedCodeEnvironment: attachedCodeEnvironmentAgentIds.size > 0,
-  });
+  // When the user opted out via the UI toggle, skip policy resolution entirely —
+  // no HITL hooks, no prompts, no checkpointer gating.
+  const toolApprovalPolicy = bypassToolApproval
+    ? undefined
+    : resolveToolApprovalPolicy({
+        endpoint: agentsEndpointConfig?.toolApproval,
+        attachedCodeEnvironment: attachedCodeEnvironmentAgentIds.size > 0,
+      });
   // Every caller needs the policy hooks, including API-key ingresses. Only
   // AgentClient supports pause/resume; the SDK blocks `ask` without HITL enabled.
   // Keep the checkpointer and humanInTheLoop switch exclusive to those callers.

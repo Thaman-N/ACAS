@@ -36,6 +36,8 @@ export type RequestBody = {
   codeApprovalMode?: CodeApprovalMode;
   codeEnvironmentMode?: CodeEnvironmentMode;
   codeWorkspaces?: CodeWorkspaceSelection[];
+  /** When true, skip tool-approval HITL wiring entirely for this run (user opted out via UI toggle). */
+  bypassToolApproval?: boolean;
 };
 
 export type ServerRequest = Request<unknown, unknown, RequestBody> & {

@@ -95,6 +95,8 @@ export type TurnServices = {
    * as the app holds them. The package derives the decision; see `resolveTurnCode`.
    */
   readCodeInputs: () => TurnCodeInputs;
+  /** Whether the user opted out of tool-approval prompts via the UI toggle. */
+  getBypassToolApproval: () => boolean;
   /** Refuses a send until the host's configuration and selected targets are ready. */
   canSubmit?: (conversation: TConversation | null) => boolean;
   /** Moves the pane to the route a new chat starts from. */

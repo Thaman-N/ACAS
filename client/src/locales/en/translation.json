@@ -3930,6 +3930,8 @@
   "com_ui_tool_approval_allow": "Always approve",
   "com_ui_tool_approval_chat": "Ask once per chat",
   "com_ui_tool_approval_always": "Ask once, then always approve",
+  "com_ui_bypass_tool_approval": "Bypass tool approvals",
+  "com_ui_bypass_tool_approval_hint": "Skip tool-approval prompts. Toggle off to restore prompts.",
   "com_ui_tool_approval_mixed": "Mixed approval modes",
   "com_ui_tool_approval_disabled": "An administrator must enable agent tool approval modes.",
   "com_ui_tool_approval_remember_chat": "Approving remembers this tool for this agent in this chat, including calls with different arguments. Administrator rules still apply.",
