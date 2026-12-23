@@ -815,9 +815,25 @@ export async function injectSkillCatalog(
             : `[injectSkillCatalog] skill "${s.name}" description reached the model truncated to ${reached} of ${s.description.length} chars`,
         );
       }
+      let catalogText = catalog;
+      if (codeEnvAvailable) {
+        /* Tell the model where bundled skill files live in the code sandbox.
+         * SKILL.md instructions reference scripts by relative path (e.g.
+         * "scripts/revisions.py") relative to the skill's own directory —
+         * but the model has no way to know that directory maps to
+         * /mnt/data/skills/<skillName>/ in the sandbox. Without this note
+         * the model burns turns on missing-path errors before discovering
+         * the mapping via find/ls. */
+        catalogText +=
+          '\n\nBundled skill files (scripts, references) are mounted at ' +
+          '`/mnt/data/skills/<skillName>/` in the code sandbox. When a skill\'s ' +
+          'instructions reference relative paths like `scripts/foo.py`, prefix them ' +
+          'with `/mnt/data/skills/<skillName>/` (e.g. ' +
+          '`/mnt/data/skills/docx/scripts/revisions.py`).';
+      }
       agent.additional_instructions = agent.additional_instructions
-        ? `${agent.additional_instructions}\n\n${catalog}`
-        : catalog;
+        ? `${agent.additional_instructions}\n\n${catalogText}`
+        : catalogText;
     }
   }
 

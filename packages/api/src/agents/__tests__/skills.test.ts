@@ -981,6 +981,25 @@ describe('injectSkillCatalog', () => {
     expect(agent.additional_instructions).toContain('desc-my-skill');
   });
 
+  it('appends the /mnt/data/skills/ path note when codeEnvAvailable is true', async () => {
+    const owned = makeSkill('my-skill', userObjectId);
+    const listSkillsByAccess = buildPager([[owned]]);
+    const agent = makeAgent();
+    await injectSkillCatalog(baseParams({ listSkillsByAccess, agent, codeEnvAvailable: true }));
+    expect(agent.additional_instructions).toContain('/mnt/data/skills/<skillName>/');
+    expect(agent.additional_instructions).toContain('Bundled skill files');
+  });
+
+  it('omits the /mnt/data/skills/ path note when codeEnvAvailable is false', async () => {
+    const owned = makeSkill('my-skill', userObjectId);
+    const listSkillsByAccess = buildPager([[owned]]);
+    const agent = makeAgent();
+    await injectSkillCatalog(baseParams({ listSkillsByAccess, agent, codeEnvAvailable: false }));
+    expect(agent.additional_instructions).toContain('my-skill');
+    expect(agent.additional_instructions).not.toContain('/mnt/data/skills/<skillName>/');
+    expect(agent.additional_instructions).not.toContain('Bundled skill files');
+  });
+
   /** Truncated descriptions, as `[skillName, reachedChars, authoredChars]`. */
   function truncationWarnings(warnSpy: jest.SpyInstance): Array<[string, number, number]> {
     return warnSpy.mock.calls
