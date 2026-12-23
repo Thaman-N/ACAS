@@ -35,6 +35,17 @@ endpoints:
     maxCitations: 30
     maxCitationsPerFile: 5
     minRelevanceScore: 0.45
+    # First-tool gate (plan-approval lightweight): pauses the first tool call
+    # of every agent run for human approval. mode: bypass auto-approves all
+    # subsequent tool calls in the same run. The hook module is mounted at
+    # /app/config/hooks/ via compose.acas.yaml volume.
+    toolApproval:
+      enabled: true
+      mode: bypass
+      hooks:
+        - module: "./config/hooks/first-tool-gate.js"
+          options:
+            reason: "Review and approve before the agent uses tools."
   custom:
     - name: "OpenRouter"
       apiKey: "user_provided"

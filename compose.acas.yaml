@@ -12,6 +12,10 @@ services:
         source: ./librechat.acas.yaml
         target: /app/librechat.yaml
         read_only: true
+      - type: bind
+        source: ./config/hooks
+        target: /app/config/hooks
+        read_only: true
   admin-panel:
     image: registry.librechat.ai/librechat-ai/librechat-admin-panel@sha256:82b854f1fac63543b93ec0c8e80bd51fd0b1ed9a5cf6aefbbab6fafd0be77367
     ports: !override
