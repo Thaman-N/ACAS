@@ -50,7 +50,11 @@ export function areConversationListItemFieldsEqual(
        the row asks for a pull request, so it has to reach the render. */
     prevConversation.codeDecisionListed === nextConversation.codeDecisionListed &&
     prevConversation.codeEnvironmentMode === nextConversation.codeEnvironmentMode &&
-    prevConversation.codeWorkspaces?.length === nextConversation.codeWorkspaces?.length
+    prevConversation.codeWorkspaces?.length === nextConversation.codeWorkspaces?.length &&
+    /* Tags drive the folder badges on project rows — without this comparison a tag
+     * change would not re-render the row even though the cache was updated. */
+    (prevConversation.tags?.length ?? 0) === (nextConversation.tags?.length ?? 0) &&
+    (prevConversation.tags ?? []).every((t, i) => t === (nextConversation.tags ?? [])[i])
   );
 }
 

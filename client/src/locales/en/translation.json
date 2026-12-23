@@ -4082,5 +4082,11 @@
   "com_ui_revision_deletion": "Deletion",
   "com_ui_revision_by": "by",
   "com_ui_revision_download": "Download resolved file",
-  "com_ui_revision_original_untouched": "Original file and its vectors are unchanged."
+  "com_ui_revision_original_untouched": "Original file and its vectors are unchanged.",
+  "com_ui_tags": "Tags",
+  "com_ui_available_tags": "Available tags",
+  "com_ui_no_tags": "No tags yet. Create one below.",
+  "com_ui_new_tag_placeholder": "New tag name...",
+  "com_ui_added": "Added",
+  "com_ui_manage_tags": "Manage tags"
 }

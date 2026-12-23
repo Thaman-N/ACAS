@@ -111,6 +111,18 @@ const ConversationRow = memo(
             <span className="text-text-secondary block truncate text-xs tabular-nums">
               {formattedDate}
             </span>
+            {conversation.tags && conversation.tags.length > 0 ? (
+              <span className="mt-1 flex flex-wrap gap-1">
+                {conversation.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="bg-surface-active text-text-secondary rounded-full px-2 py-0.5 text-[10px] leading-tight"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </span>
+            ) : null}
           </span>
           {isGenerating ? (
             <Spinner className="h-4 w-4 shrink-0" aria-label={localize('com_ui_generating')} />

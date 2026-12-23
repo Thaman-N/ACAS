@@ -41,7 +41,7 @@ services:
     # an inline-flex chip — that was the permanent mid-glyph cutoff); symmetric
     # px-2 padding restored.
     # Rollback: acas-librechat:cite-chip-no-left-pad-20261222T122447Z (sha 0b11676ea368), then the chain below.
-    image: acas-librechat:skill-pathnote-20261223T105634Z
+    image: acas-librechat:tag-folders-20261223T112800Z
     pull_policy: never
     networks:
       - default

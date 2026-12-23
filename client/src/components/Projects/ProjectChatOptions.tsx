@@ -1,10 +1,11 @@
 import { memo, useId, useMemo, useRef, useState } from 'react';
 import * as Ariakit from '@ariakit/react';
-import { Ellipsis, Trash2 } from 'lucide-react';
+import { Ellipsis, Tag, Trash2 } from 'lucide-react';
 import { DropdownPopup, buttonVariants } from '@librechat/client';
 import type { TConversation } from 'librechat-data-provider';
 import type { MenuItemProps } from '~/common';
 import DeleteButton from '~/components/Conversations/ConvoOptions/DeleteButton';
+import TagEditDialog from '~/components/Conversations/TagEditDialog';
 import useProjectMenuItem from '~/hooks/Chat/useProjectMenuItem';
 import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
@@ -22,6 +23,7 @@ function ProjectChatOptions({ conversation, isMenuOpen, setIsMenuOpen }: Project
   const menuId = useId();
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  const [showTagDialog, setShowTagDialog] = useState(false);
 
   const conversationId = conversation.conversationId ?? '';
   const chatProjectId = conversation.chatProjectId ?? null;
@@ -39,6 +41,13 @@ function ProjectChatOptions({ conversation, isMenuOpen, setIsMenuOpen }: Project
 
     return [
       projectItem,
+      {
+        label: localize('com_ui_tags'),
+        onClick: () => setShowTagDialog(true),
+        hideOnClick: false,
+        render: (props) => <button {...props} />,
+        icon: <Tag className="text-text-secondary size-4" aria-hidden="true" />,
+      },
       {
         label: localize('com_ui_delete'),
         onClick: () => setShowDeleteDialog(true),
@@ -85,6 +94,14 @@ function ProjectChatOptions({ conversation, isMenuOpen, setIsMenuOpen }: Project
           showDeleteDialog={showDeleteDialog}
           conversationId={conversationId}
           setShowDeleteDialog={setShowDeleteDialog}
+        />
+      ) : null}
+      {showTagDialog ? (
+        <TagEditDialog
+          open={showTagDialog}
+          onOpenChange={setShowTagDialog}
+          conversation={conversation}
+          triggerRef={menuButtonRef}
         />
       ) : null}
     </>

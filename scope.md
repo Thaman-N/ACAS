@@ -102,7 +102,7 @@ Deferred but not dismissed — if it turns out to be simple wiring, could pull f
 | Sub-item | Status |
 |---|---|
 | 3.1 Document storage, upload, browse | ✅ HAVE |
-| 3.1 Folders within Projects | ❌ MISSING — **item 6** |
+| 3.1 Folders within Projects | ✅ HAVE — tags UI built 2026-12-23 |
 | 3.2 Analysis across collection (cited Q&A) | ✅ HAVE |
 | 3.2 Scale (ANN index, OCR) | ❌ MISSING — **item 7** |
 
@@ -119,7 +119,7 @@ Config in `librechat.acas.yaml` (uncommitted).
 3. ~~**Item 3** — Per-change accept/reject UI~~ **DONE 2026-12-23**
 4. **Item 4** — Plan preview/approval UI (§2.2). Harvey's "here's my plan, approve?" before executing.
 5. ~~**Item 5** — Schedules/background verify~~ **DONE 2026-12-23** — Enabled via `interface.schedules: true` + `SCHEDULES_SINGLE_PROCESS=true`. CRUD + fire-now live-verified: created schedule, fired, agent responded, cleaned up.
-6. **Item 6** — Folders within Projects (§3.1). Small UI feature.
+6. ~~**Item 6** — Folders within Projects~~ **DONE 2026-12-23** — LibreChat already had the full tags backend (CRUD + assign + filter). Built the missing UI: TagEditDialog, menu item in ProjectChatOptions, tag badges on project rows. Deployed `acas-librechat:tag-folders-20261223T112800Z`.
 7. **Item 7** — Scale + OCR (§3.2). ANN index for thousands of files, OCR for scanned PDFs.
    Naive/basic "2024 RAG tutorial" style is fine — worker-authorized.
 8. **Bonus** — pptx skill end-to-end test (§2.5). Skill exists (57 files), never tested like docx.
