@@ -24,6 +24,7 @@ left untouched and flagged by `list`.
 import argparse
 import copy
 import io
+import json
 import sys
 import zipfile
 import xml.etree.ElementTree as ET
@@ -290,13 +291,19 @@ def main(argv=None):
     parser.add_argument('input')
     parser.add_argument('output', nargs='?')
     parser.add_argument('--ids', help='comma-separated revision ids (default: all)')
+    parser.add_argument('--json', action='store_true',
+                        help='machine-readable output (for API callers)')
     args = parser.parse_args(argv)
 
     if args.command == 'list':
-        for rev in list_revisions(args.input):
-            flag = '' if rev['supported'] else '  [unsupported — left tracked]'
-            print(f"id={rev['id']}  {rev['type']:<16} author={rev['author']!r} "
-                  f"text={rev['text']!r}{flag}")
+        revisions = list_revisions(args.input)
+        if args.json:
+            print(json.dumps({'revisions': revisions}))
+        else:
+            for rev in revisions:
+                flag = '' if rev['supported'] else '  [unsupported — left tracked]'
+                print(f"id={rev['id']}  {rev['type']:<16} author={rev['author']!r} "
+                      f"text={rev['text']!r}{flag}")
         return 0
 
     if not args.output:
@@ -306,7 +313,11 @@ def main(argv=None):
         ids = [part.strip() for part in args.ids.split(',') if part.strip()]
     resolved = resolve_revisions(args.input, args.output, args.command, ids)
     verb = 'accepted' if args.command == 'accept' else 'rejected'
-    print(f'{verb} revisions: {", ".join(resolved) if resolved else "(none matched)"}')
+    if args.json:
+        print(json.dumps({'action': args.command, 'resolved': resolved,
+                          'output': args.output}))
+    else:
+        print(f'{verb} revisions: {", ".join(resolved) if resolved else "(none matched)"}')
     return 0
 
 

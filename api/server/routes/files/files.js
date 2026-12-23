@@ -26,6 +26,10 @@ const {
   pipeToResponse,
   renderStoredFileToPdf,
   getDirectDispatcher,
+  listFileRevisions,
+  resolveFileRevisions,
+  saveResolvedFileAsNew,
+  resolveLocalInputPath,
 } = require('@librechat/api');
 const {
   isUUID,
@@ -572,6 +576,107 @@ router.get('/render/:file_id', fileAccess, async (req, res) => {
     return res
       .status(500)
       .json({ error: 'Internal Server Error', message: 'Failed to render file' });
+  }
+});
+
+/**
+ * Tracked-changes review (docx only). Logic lives in @librechat/api
+ * (packages/api/src/files/revisions.ts); this route is thin wiring.
+ * ACL is identical to download/render via fileAccess. Local storage only.
+ *
+ * @route GET /files/revisions/:file_id
+ */
+router.get('/revisions/:file_id', fileAccess, async (req, res) => {
+  try {
+    const file = req.fileAccess.file;
+    if (!/\.docx$/i.test(file.filename ?? '')) {
+      return res.status(415).json({ error: 'File type is not reviewable' });
+    }
+    if (file.source !== FileSources.local) {
+      return res.status(415).json({ error: 'File storage is not supported for review' });
+    }
+    const uploadsDir = req.config?.paths?.uploads;
+    const resolved = await resolveLocalInputPath({ file, uploadsDir });
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({ error: resolved.error });
+    }
+    const result = await listFileRevisions({ inputPath: resolved.value.inputPath });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    return res.status(200).json({ file_id: file.file_id, revisions: result.value.revisions });
+  } catch (error) {
+    logger.error('[/files/revisions] Error listing revisions:', getSafeErrorMetadata(error));
+    return res
+      .status(500)
+      .json({ error: 'Internal Server Error', message: 'Failed to list revisions' });
+  }
+});
+
+/**
+ * Resolves selected tracked changes and saves the result as a NEW file
+ * (save-as-new: the original file and its vectors are untouched).
+ *
+ * @route POST /files/revisions/:file_id/resolve
+ * @body { action: 'accept' | 'reject', ids?: string[], conversationId?: string }
+ */
+router.post('/revisions/:file_id/resolve', fileAccess, async (req, res) => {
+  try {
+    const file = req.fileAccess.file;
+    if (!/\.docx$/i.test(file.filename ?? '')) {
+      return res.status(415).json({ error: 'File type is not reviewable' });
+    }
+    if (file.source !== FileSources.local) {
+      return res.status(415).json({ error: 'File storage is not supported for review' });
+    }
+    const { action, ids, conversationId } = req.body ?? {};
+    if (action !== 'accept' && action !== 'reject') {
+      return res.status(400).json({ error: "action must be 'accept' or 'reject'" });
+    }
+    if (ids != null && !Array.isArray(ids)) {
+      return res.status(400).json({ error: 'ids must be an array' });
+    }
+    if (conversationId != null && typeof conversationId !== 'string') {
+      return res.status(400).json({ error: 'conversationId must be a string' });
+    }
+    const uploadsDir = req.config?.paths?.uploads;
+    const resolved = await resolveLocalInputPath({ file, uploadsDir });
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({ error: resolved.error });
+    }
+    const result = await resolveFileRevisions({
+      inputPath: resolved.value.inputPath,
+      action,
+      ids,
+    });
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    const saved = await saveResolvedFileAsNew({
+      userId: req.user.id,
+      tenantId: req.user.tenantId,
+      uploadsDir,
+      originalFilename: file.filename,
+      originalFileId: file.file_id,
+      action,
+      resolvedIds: result.value.resolved,
+      bytes: result.value.output,
+      mimeType: file.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      conversationId,
+      createFile: db.createFile,
+    });
+    if (!saved.ok) {
+      return res.status(saved.status).json({ error: saved.error });
+    }
+    return res.status(201).json({
+      file: saved.value.file,
+      resolved: result.value.resolved,
+    });
+  } catch (error) {
+    logger.error('[/files/revisions/resolve] Error resolving revisions:', getSafeErrorMetadata(error));
+    return res
+      .status(500)
+      .json({ error: 'Internal Server Error', message: 'Failed to resolve revisions' });
   }
 });
 

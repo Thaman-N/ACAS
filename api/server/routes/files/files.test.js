@@ -45,6 +45,10 @@ jest.mock('sharp', () =>
 jest.mock('@librechat/api', () => ({
   ...jest.requireActual('@librechat/api'),
   refreshS3FileUrls: jest.fn(),
+  listFileRevisions: jest.fn(),
+  resolveFileRevisions: jest.fn(),
+  saveResolvedFileAsNew: jest.fn(),
+  resolveLocalInputPath: jest.fn(),
   getCodeExecutionBaseUrl: jest.fn((profile, environment) => {
     if (environment?.baseURL) {
       return environment.baseURL;
@@ -74,6 +78,12 @@ jest.mock('~/config', () => ({
 const { processDeleteRequest } = require('~/server/services/Files/process');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
 const { createCodeExecutionRouteKey } = require('@librechat/api');
+const {
+  listFileRevisions,
+  resolveFileRevisions,
+  saveResolvedFileAsNew,
+  resolveLocalInputPath,
+} = require('@librechat/api');
 
 // Import the router after mocks
 const router = require('./files');
@@ -1779,6 +1789,174 @@ describe('File Routes - Delete with Agent Access', () => {
 
       expect(response.status).toBe(502);
       expect(response.body).toEqual({ error: 'Document rendering failed' });
+    });
+  });
+
+  describe('GET /files/revisions/:file_id and POST /files/revisions/:file_id/resolve', () => {
+    const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+    const createDocxFile = async (overrides = {}) => {
+      const revFileId = uuidv4();
+      await createFile({
+        user: otherUserId,
+        file_id: revFileId,
+        filename: 'contract.docx',
+        filepath: `/uploads/${otherUserId.toString()}/${revFileId}__contract.docx`,
+        bytes: 100,
+        type: DOCX,
+        source: FileSources.local,
+        ...overrides,
+      });
+      return revFileId;
+    };
+
+    beforeEach(() => {
+      requestConfig.paths = { uploads: '/tmp/revisions-route-test' };
+      resolveLocalInputPath.mockResolvedValue({
+        ok: true,
+        value: { inputPath: '/tmp/revisions-route-test/contract.docx' },
+      });
+      listFileRevisions.mockResolvedValue({
+        ok: true,
+        value: {
+          revisions: [
+            { id: '1', type: 'ins', author: 'Reviewer', date: '', text: 'beautiful ', supported: true },
+            { id: '2', type: 'del', author: 'Reviewer', date: '', text: 'stale ', supported: true },
+          ],
+        },
+      });
+      resolveFileRevisions.mockResolvedValue({
+        ok: true,
+        value: { output: Buffer.from('PK\x03\x04resolved'), resolved: ['1'] },
+      });
+      saveResolvedFileAsNew.mockResolvedValue({
+        ok: true,
+        value: {
+          file: {
+            file_id: 'new-file-id',
+            filename: 'contract_edited.docx',
+            filepath: '/uploads/x/new-file-id__contract_edited.docx',
+            bytes: 17,
+            type: DOCX,
+            source: FileSources.local,
+            embedded: false,
+          },
+        },
+      });
+    });
+
+    it('lists revisions for an owned docx', async () => {
+      const revFileId = await createDocxFile();
+      const response = await request(app).get(`/files/revisions/${revFileId}`);
+      expect(response.status).toBe(200);
+      expect(response.body.file_id).toBe(revFileId);
+      expect(response.body.revisions).toHaveLength(2);
+      expect(response.body.revisions[0].id).toBe('1');
+      expect(listFileRevisions).toHaveBeenCalledWith({
+        inputPath: '/tmp/revisions-route-test/contract.docx',
+      });
+    });
+
+    it('rejects non-docx files with 415 before calling the engine', async () => {
+      const txtId = uuidv4();
+      await createFile({
+        user: otherUserId,
+        file_id: txtId,
+        filename: 'notes.txt',
+        filepath: `/uploads/${otherUserId.toString()}/${txtId}__notes.txt`,
+        bytes: 10,
+        type: 'text/plain',
+        source: FileSources.local,
+      });
+      const response = await request(app).get(`/files/revisions/${txtId}`);
+      expect(response.status).toBe(415);
+      expect(listFileRevisions).not.toHaveBeenCalled();
+    });
+
+    it('denies listing another user\'s file', async () => {
+      const revFileId = await createDocxFile({ user: authorId });
+      const response = await request(app).get(`/files/revisions/${revFileId}`);
+      expect(response.status).toBe(403);
+      expect(listFileRevisions).not.toHaveBeenCalled();
+    });
+
+    it('maps engine failures to their status', async () => {
+      listFileRevisions.mockResolvedValue({
+        ok: false,
+        code: 'engine_failed',
+        status: 422,
+        error: 'Revision engine could not read this document',
+      });
+      const revFileId = await createDocxFile();
+      const response = await request(app).get(`/files/revisions/${revFileId}`);
+      expect(response.status).toBe(422);
+      expect(response.body.error).toBe('Revision engine could not read this document');
+    });
+
+    it('resolves revisions and saves as a new file (201)', async () => {
+      const revFileId = await createDocxFile();
+      const response = await request(app)
+        .post(`/files/revisions/${revFileId}/resolve`)
+        .send({ action: 'accept', ids: ['1'], conversationId: 'conv-1' });
+      expect(response.status).toBe(201);
+      expect(response.body.resolved).toEqual(['1']);
+      expect(response.body.file.file_id).toBe('new-file-id');
+      expect(response.body.file.filename).toBe('contract_edited.docx');
+      expect(resolveFileRevisions).toHaveBeenCalledWith({
+        inputPath: '/tmp/revisions-route-test/contract.docx',
+        action: 'accept',
+        ids: ['1'],
+      });
+      expect(saveResolvedFileAsNew).toHaveBeenCalledWith(
+        expect.objectContaining({
+          originalFileId: revFileId,
+          action: 'accept',
+          resolvedIds: ['1'],
+          conversationId: 'conv-1',
+        }),
+      );
+    });
+
+    it('rejects an invalid action with 400', async () => {
+      const revFileId = await createDocxFile();
+      const response = await request(app)
+        .post(`/files/revisions/${revFileId}/resolve`)
+        .send({ action: 'delete' });
+      expect(response.status).toBe(400);
+      expect(resolveFileRevisions).not.toHaveBeenCalled();
+    });
+
+    it('rejects a non-array ids payload with 400', async () => {
+      const revFileId = await createDocxFile();
+      const response = await request(app)
+        .post(`/files/revisions/${revFileId}/resolve`)
+        .send({ action: 'accept', ids: '1' });
+      expect(response.status).toBe(400);
+      expect(resolveFileRevisions).not.toHaveBeenCalled();
+    });
+
+    it('maps resolve engine failures to their status', async () => {
+      resolveFileRevisions.mockResolvedValue({
+        ok: false,
+        code: 'timeout',
+        status: 504,
+        error: 'Revision resolution timed out',
+      });
+      const revFileId = await createDocxFile();
+      const response = await request(app)
+        .post(`/files/revisions/${revFileId}/resolve`)
+        .send({ action: 'reject', ids: ['2'] });
+      expect(response.status).toBe(504);
+      expect(saveResolvedFileAsNew).not.toHaveBeenCalled();
+    });
+
+    it('denies resolving another user\'s file', async () => {
+      const revFileId = await createDocxFile({ user: authorId });
+      const response = await request(app)
+        .post(`/files/revisions/${revFileId}/resolve`)
+        .send({ action: 'accept', ids: ['1'] });
+      expect(response.status).toBe(403);
+      expect(resolveFileRevisions).not.toHaveBeenCalled();
     });
   });
 });

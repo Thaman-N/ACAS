@@ -4068,5 +4068,19 @@
   "com_ui_slack_apps_redirect": "OAuth redirect URL",
   "com_ui_slack_apps_events": "Events URL",
   "com_ui_slack_apps_interactions": "Interactivity URL",
-  "com_ui_slack_apps_empty": "No Slack apps yet. Create an app in Slack, then add its credentials here to connect agents to your workspace."
+  "com_ui_slack_apps_empty": "No Slack apps yet. Create an app in Slack, then add its credentials here to connect agents to your workspace.",
+  "com_ui_tracked_changes": "Tracked Changes",
+  "com_ui_revision_accept": "Accept",
+  "com_ui_revision_reject": "Reject",
+  "com_ui_revision_accept_all": "Accept All",
+  "com_ui_revision_reject_all": "Reject All",
+  "com_ui_revision_saved_as": "Saved as new file",
+  "com_ui_revision_none": "No tracked changes found in this document.",
+  "com_ui_revision_error": "Failed to load tracked changes.",
+  "com_ui_revision_resolve_error": "Failed to resolve changes. Please try again.",
+  "com_ui_revision_insertion": "Insertion",
+  "com_ui_revision_deletion": "Deletion",
+  "com_ui_revision_by": "by",
+  "com_ui_revision_download": "Download resolved file",
+  "com_ui_revision_original_untouched": "Original file and its vectors are unchanged."
 }

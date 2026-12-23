@@ -222,6 +222,35 @@ class RevisionsTest(unittest.TestCase):
         self.assertEqual(count_tag(out, 'ins'), 0)
         self.assertEqual(count_tag(out, 'del'), 2)  # ids 4 (para mark) and 5 remain
 
+    def test_cli_json_mode(self):
+        import contextlib
+        import io as _io
+        import json as _json
+
+        buf = _io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = revisions.main(['list', self.src, '--json'])
+        self.assertEqual(rc, 0)
+        payload = _json.loads(buf.getvalue())
+        ids = [r['id'] for r in payload['revisions']]
+        self.assertIn('1', ids)
+        self.assertIn('7', ids)
+        self.assertTrue(all('type' in r and 'text' in r for r in payload['revisions']))
+
+        out = self.out('json_accept.docx')
+        buf = _io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = revisions.main(['accept', self.src, out, '--ids', '1', '--json'])
+        self.assertEqual(rc, 0)
+        payload = _json.loads(buf.getvalue())
+        self.assertEqual(payload['action'], 'accept')
+        self.assertEqual(payload['resolved'], ['1'])
+        self.assertEqual(payload['output'], out)
+        # id 1 resolved; the rest still tracked
+        remaining = [r['id'] for r in revisions.list_revisions(out)]
+        self.assertNotIn('1', remaining)
+        self.assertIn('2', remaining)
+
 
 if __name__ == '__main__':
     unittest.main()

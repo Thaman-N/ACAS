@@ -253,11 +253,52 @@ export type TFile = {
     routingMimeType?: string;
     /** Copies already placed in attached workspaces; see `TFileWorkspaceImports`. */
     workspaceImports?: TFileWorkspaceImports;
+    /** Provenance when this file was produced by resolving tracked changes in another file. */
+    revisionProvenance?: {
+      sourceFileId: string;
+      action: 'accept' | 'reject';
+      resolvedIds: string[];
+      resolvedAt: string;
+    };
   };
   llmDeliveryPath?: 'provider' | 'text' | 'none';
   createdAt?: string | Date;
   updatedAt?: string | Date;
 };
+
+/** A single tracked change in a .docx, as reported by the revisions engine. */
+export interface TRevisionInfo {
+  id: string;
+  type: string;
+  author: string;
+  date: string;
+  text: string;
+  supported: boolean;
+}
+
+export interface TFileRevisionsResponse {
+  file_id: string;
+  revisions: TRevisionInfo[];
+}
+
+export interface TResolveRevisionsRequest {
+  action: 'accept' | 'reject';
+  ids?: string[];
+  conversationId?: string;
+}
+
+export interface TResolveRevisionsResponse {
+  file: {
+    file_id: string;
+    filename: string;
+    filepath: string;
+    bytes: number;
+    type: string;
+    source: string;
+    embedded: boolean;
+  };
+  resolved: string[];
+}
 
 /** One copy of a file placed in an attached workspace. */
 export interface TFileWorkspaceImport {

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import copy from 'copy-to-clipboard';
-import { Download } from 'lucide-react';
 import { CopyButton } from '@librechat/chat/components';
+import { Download, FileText, Check, X, ChevronLeft } from 'lucide-react';
 import {
   Button,
   Shimmer,
@@ -18,13 +18,15 @@ import {
   shouldUseExtractedTextPreview,
   shouldUseSharedFileDownload,
 } from '@librechat/chat';
-import type { TFile } from 'librechat-data-provider';
+import type { TFile, TRevisionInfo } from 'librechat-data-provider';
 import {
   useFilePreview,
   useFilePreviewBlob,
   useFileRenderBlob,
   useFileDownload,
   useSharedFileDownload,
+  useFileRevisions,
+  useResolveRevisions,
 } from '~/data-provider';
 import { getDownloadFilename, logger, sortPagesByRelevance, triggerDownload } from '~/utils';
 import { useMessagePartsHost } from '~/Providers/MessagePartsHostContext';
@@ -146,6 +148,20 @@ export default function FilePreviewDialog({
   const [loading, setLoading] = useState(false);
   const [previewError, setPreviewError] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
+  const [showRevisions, setShowRevisions] = useState(false);
+  const [resolvedFile, setResolvedFile] = useState<{ file_id: string; filename: string } | null>(null);
+
+  const isDocx = fileName?.toLowerCase().endsWith('.docx') ?? false;
+  const {
+    data: revisionsData,
+    isFetching: revisionsLoading,
+    isError: revisionsError,
+    refetch: refetchRevisions,
+  } = useFileRevisions(showRevisions && isDocx ? fileId : undefined);
+  const resolveRevisions = useResolveRevisions();
+
+  const revisions = revisionsData?.revisions ?? [];
+  const supportedRevisions = revisions.filter((r) => r.supported);
 
   const previewKind = showExtractedText ? false : getPreviewKind(fileName, fileType, fileSource);
   /* Office files without a native preview kind are rendered to PDF server-side
@@ -236,8 +252,40 @@ export default function FilePreviewDialog({
   useEffect(() => {
     if (!open) {
       setIsCopied(false);
+      setShowRevisions(false);
+      setResolvedFile(null);
     }
   }, [open]);
+
+  useEffect(() => {
+    if (showRevisions && isDocx && fileId) {
+      void refetchRevisions();
+    }
+  }, [showRevisions, isDocx, fileId, refetchRevisions]);
+
+  const handleResolve = useCallback(
+    async (action: 'accept' | 'reject', ids?: string[]) => {
+      if (!fileId) {
+        return;
+      }
+      try {
+        const result = await resolveRevisions.mutateAsync({ fileId, action, ids });
+        setResolvedFile({ file_id: result.file.file_id, filename: result.file.filename });
+        await refetchRevisions();
+      } catch (err) {
+        logger.error('[FilePreviewDialog] Resolve revisions failed:', err);
+      }
+    },
+    [fileId, resolveRevisions, refetchRevisions],
+  );
+
+  const handleResolveAll = useCallback(
+    (action: 'accept' | 'reject') => {
+      const ids = supportedRevisions.map((r) => r.id);
+      void handleResolve(action, ids);
+    },
+    [supportedRevisions, handleResolve],
+  );
 
   const handleCopy = useCallback(() => {
     if (!displayedText) {
@@ -291,10 +339,178 @@ export default function FilePreviewDialog({
                 {localize('com_ui_download')}
               </button>
             )}
+            {isDocx && fileId && !shareId && (
+              <button
+                type="button"
+                onClick={() => setShowRevisions((prev) => !prev)}
+                className={`focus-visible:ring-focus-subtle inline-flex shrink-0 items-center gap-1 text-xs transition-colors focus-visible:ring-2 focus-visible:outline-hidden ${
+                  showRevisions
+                    ? 'text-text-primary font-medium'
+                    : 'text-text-secondary hover:text-text-primary'
+                }`}
+                aria-label={localize('com_ui_tracked_changes')}
+              >
+                <FileText className="size-3" aria-hidden="true" />
+                {localize('com_ui_tracked_changes')}
+              </button>
+            )}
           </div>
         </div>
 
         <div className="relative min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-6">
+          {showRevisions && isDocx && (
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setShowRevisions(false)}
+                  className="text-text-secondary hover:text-text-primary focus-visible:ring-focus-subtle inline-flex items-center gap-1 text-sm transition-colors focus-visible:ring-2 focus-visible:outline-hidden"
+                >
+                  <ChevronLeft className="size-4" aria-hidden="true" />
+                  {localize('com_ui_back')}
+                </button>
+                {supportedRevisions.length > 0 && !resolvedFile && (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={resolveRevisions.isLoading}
+                      onClick={() => handleResolveAll('accept')}
+                    >
+                      <Check className="mr-1 size-3" aria-hidden="true" />
+                      {localize('com_ui_revision_accept_all')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={resolveRevisions.isLoading}
+                      onClick={() => handleResolveAll('reject')}
+                    >
+                      <X className="mr-1 size-3" aria-hidden="true" />
+                      {localize('com_ui_revision_reject_all')}
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              {resolvedFile && (
+                <div className="border-border-light bg-surface-secondary flex flex-col items-center gap-3 rounded-lg border p-6">
+                  <span className="text-text-primary text-sm font-medium">
+                    {localize('com_ui_revision_saved_as')}: {resolvedFile.filename}
+                  </span>
+                  <span className="text-text-secondary text-xs">
+                    {localize('com_ui_revision_original_untouched')}
+                  </span>
+                  <a
+                    href={`/api/files/download/${user?.id}/${resolvedFile.file_id}`}
+                    download={resolvedFile.filename}
+                    className="bg-primary text-primary-foreground hover:bg-primary/90 inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors"
+                  >
+                    <Download className="size-4" aria-hidden="true" />
+                    {localize('com_ui_revision_download')}
+                  </a>
+                </div>
+              )}
+
+              {revisionsLoading && (
+                <div className="bg-surface-secondary text-text-secondary flex h-32 items-center justify-center rounded-lg">
+                  <Shimmer className="text-sm">{localize('com_ui_loading')}</Shimmer>
+                </div>
+              )}
+
+              {revisionsError && !revisionsLoading && (
+                <div className="bg-surface-secondary flex h-32 flex-col items-center justify-center gap-2 rounded-lg">
+                  <span className="text-text-secondary text-sm">
+                    {localize('com_ui_revision_error')}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void refetchRevisions()}
+                  >
+                    {localize('com_ui_retry')}
+                  </Button>
+                </div>
+              )}
+
+              {!revisionsLoading && !revisionsError && !resolvedFile && revisions.length === 0 && (
+                <div className="bg-surface-secondary flex h-32 items-center justify-center rounded-lg">
+                  <span className="text-text-secondary text-sm">
+                    {localize('com_ui_revision_none')}
+                  </span>
+                </div>
+              )}
+
+              {!revisionsLoading && !revisionsError && !resolvedFile && revisions.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  {revisions.map((rev: TRevisionInfo) => (
+                    <div
+                      key={rev.id}
+                      className="border-border-light bg-surface-secondary flex items-start justify-between gap-4 rounded-lg border p-3"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium ${
+                              rev.type === 'insertion'
+                                ? 'bg-green-500/10 text-green-600 dark:text-green-400'
+                                : 'bg-red-500/10 text-red-600 dark:text-red-400'
+                            }`}
+                          >
+                            {rev.type === 'insertion'
+                              ? localize('com_ui_revision_insertion')
+                              : localize('com_ui_revision_deletion')}
+                          </span>
+                          <span className="text-text-secondary text-xs">
+                            {localize('com_ui_revision_by')} {rev.author}
+                          </span>
+                        </div>
+                        <p className="text-text-primary mt-1.5 text-sm break-words">{rev.text}</p>
+                      </div>
+                      {rev.supported && (
+                        <div className="flex shrink-0 items-center gap-1">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={resolveRevisions.isLoading}
+                            onClick={() => void handleResolve('accept', [rev.id])}
+                            aria-label={`${localize('com_ui_revision_accept')} ${rev.id}`}
+                            className="text-green-600 hover:text-green-700 dark:text-green-400"
+                          >
+                            <Check className="size-4" aria-hidden="true" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={resolveRevisions.isLoading}
+                            onClick={() => void handleResolve('reject', [rev.id])}
+                            aria-label={`${localize('com_ui_revision_reject')} ${rev.id}`}
+                            className="text-red-600 hover:text-red-700 dark:text-red-400"
+                          >
+                            <X className="size-4" aria-hidden="true" />
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {resolveRevisions.isError && (
+                <div className="bg-red-500/10 text-red-600 dark:text-red-400 rounded-lg p-3 text-sm">
+                  {localize('com_ui_revision_resolve_error')}
+                </div>
+              )}
+            </div>
+          )}
+
+          {!showRevisions && (
+            <>
           {isLoading && (
             <div className="bg-surface-secondary text-text-secondary flex h-60 items-center justify-center rounded-lg">
               <Shimmer className="text-sm">{localize('com_ui_loading')}</Shimmer>
@@ -349,6 +565,8 @@ export default function FilePreviewDialog({
                 {localize('com_ui_preview_unavailable')}
               </span>
             </div>
+          )}
+            </>
           )}
         </div>
       </OGDialogContent>

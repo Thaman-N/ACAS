@@ -58,6 +58,11 @@ RUN \
 
 COPY --chown=node:node . .
 
+# Tracked-changes engine for the revisions review API (packages/api/src/files/revisions.ts
+# spawns `python3 /app/scripts/revisions.py`). Pure stdlib; keep in sync with
+# integrations/skills/docx/scripts/revisions.py (the docx skill's copy).
+COPY --chown=node:node api/scripts/revisions.py /app/scripts/revisions.py
+
 ARG VITE_MCP_SANDBOX_URL=
 RUN \
     # React client build with configurable memory

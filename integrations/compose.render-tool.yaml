@@ -25,12 +25,17 @@ services:
     # hovercard's dedicated pages row ("Pages: 2" shown twice).
     # Chip left-padding removal on top: file chip drops pl (leftover icon space);
     # name now starts at the left border, right padding unchanged.
+    # Tracked-changes review UI on top: GET/POST /api/files/revisions/:file_id
+    # list and resolve .docx tracked changes via the revisions engine; resolve
+    # saves as a NEW file (original + vectors untouched). FilePreviewDialog gets
+    # a Tracked Changes toggle with per-change Accept/Reject + Accept/Reject All.
+    # Rollback: acas-librechat:cite-chip-ellipsis-20261222T122854Z
     # Chip ellipsis fix on top: label wrapped in a min-w-0 truncating span so
     # text-overflow actually renders "…" (it cannot work on a bare text node in
     # an inline-flex chip — that was the permanent mid-glyph cutoff); symmetric
     # px-2 padding restored.
     # Rollback: acas-librechat:cite-chip-no-left-pad-20261222T122447Z (sha 0b11676ea368), then the chain below.
-    image: acas-librechat:cite-chip-ellipsis-20261222T122854Z
+    image: acas-librechat:revisions-review-20261223T081231Z
     pull_policy: never
     networks:
       - default

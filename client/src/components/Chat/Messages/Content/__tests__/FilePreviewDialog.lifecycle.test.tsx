@@ -15,6 +15,13 @@ const mockRevoke = jest.fn();
 const mockTriggerDownload = jest.fn();
 const mockUseFilePreview = jest.fn();
 const mockRenderBlob = jest.fn();
+const mockRefetchRevisions = jest.fn();
+const mockResolveMutateAsync = jest.fn();
+let mockRevisionsData: { file_id: string; revisions: unknown[] } | undefined;
+let mockRevisionsError = false;
+let mockRevisionsLoading = false;
+let mockResolveLoading = false;
+let mockResolveError = false;
 
 jest.mock('@librechat/chat/components', () => ({
   ...jest.requireActual('@librechat/chat/components'),
@@ -57,6 +64,17 @@ jest.mock('~/data-provider', () => ({
   useSharedFileDownload: (_share: string, _file: string, purpose?: string) => ({
     refetch: purpose === 'preview' ? mockSharedPreview : mockDownload,
   }),
+  useFileRevisions: (_fileId?: string) => ({
+    data: mockRevisionsData,
+    isFetching: mockRevisionsLoading,
+    isError: mockRevisionsError,
+    refetch: mockRefetchRevisions,
+  }),
+  useResolveRevisions: () => ({
+    mutateAsync: mockResolveMutateAsync,
+    isLoading: mockResolveLoading,
+    isError: mockResolveError,
+  }),
   revokeDownloadURL: (url: string) => mockRevoke(url),
 }));
 jest.mock('@librechat/client', () => ({
@@ -65,8 +83,8 @@ jest.mock('@librechat/client', () => ({
   OGDialogContent: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
   OGDialogTitle: ({ children }: React.PropsWithChildren) => <h2>{children}</h2>,
   OGDialogDescription: ({ children }: React.PropsWithChildren) => <p>{children}</p>,
-  Button: ({ children, onClick }: React.PropsWithChildren<{ onClick: () => void }>) => (
-    <button onClick={onClick}>{children}</button>
+  Button: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) => (
+    <button {...props}>{children}</button>
   ),
   Shimmer: jest.requireActual('@librechat/client').Shimmer,
 }));
@@ -113,6 +131,16 @@ describe('FilePreviewDialog lifecycle', () => {
     mockSharedPreview.mockResolvedValue({});
     mockRenderBlob.mockResolvedValue({});
     mockDownload.mockResolvedValue({ data: 'blob:original' });
+    mockRevisionsData = undefined;
+    mockRevisionsError = false;
+    mockRevisionsLoading = false;
+    mockResolveLoading = false;
+    mockResolveError = false;
+    mockRefetchRevisions.mockResolvedValue({});
+    mockResolveMutateAsync.mockResolvedValue({
+      file: { file_id: 'new-file-id', filename: 'contract_resolved.docx' },
+      resolved: ['1'],
+    });
   });
 
   it('renders extracted text and downloads the original object', async () => {
@@ -227,5 +255,136 @@ describe('FilePreviewDialog lifecycle', () => {
     await waitFor(() => expect(screen.getByText('com_ui_preview_unavailable')).toBeInTheDocument());
     expect(mockRenderBlob).not.toHaveBeenCalled();
     expect(mockOwnedPreview).not.toHaveBeenCalled();
+  });
+
+  describe('tracked changes review', () => {
+    const docxProps = {
+      ...props,
+      fileName: 'contract.docx',
+      fileType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    };
+
+    const sampleRevisions = {
+      file_id: 'f1',
+      revisions: [
+        { id: '1', type: 'insertion', author: 'Alice', date: '2026-01-01', text: 'Added clause', supported: true },
+        { id: '2', type: 'deletion', author: 'Bob', date: '2026-01-02', text: 'Removed paragraph', supported: true },
+        { id: '3', type: 'format', author: 'Alice', date: '2026-01-03', text: 'Bold formatting', supported: false },
+      ],
+    };
+
+    it('does not show the Tracked Changes button for non-docx files', () => {
+      render(<FilePreviewDialog {...props} />);
+      expect(screen.queryByRole('button', { name: 'com_ui_tracked_changes' })).toBeNull();
+    });
+
+    it('does not show the Tracked Changes button in share context', () => {
+      mockShareId = 'public-share';
+      render(<FilePreviewDialog {...docxProps} />);
+      expect(screen.queryByRole('button', { name: 'com_ui_tracked_changes' })).toBeNull();
+    });
+
+    it('shows the Tracked Changes button for docx files', () => {
+      render(<FilePreviewDialog {...docxProps} />);
+      expect(screen.getByRole('button', { name: 'com_ui_tracked_changes' })).toBeInTheDocument();
+    });
+
+    it('fetches and lists revisions when the button is clicked', async () => {
+      mockRevisionsData = sampleRevisions;
+      render(<FilePreviewDialog {...docxProps} />);
+      fireEvent.click(screen.getByRole('button', { name: 'com_ui_tracked_changes' }));
+      await waitFor(() => expect(mockRefetchRevisions).toHaveBeenCalled());
+      expect(screen.getByText('Added clause')).toBeInTheDocument();
+      expect(screen.getByText('Removed paragraph')).toBeInTheDocument();
+      expect(screen.getByText('Bold formatting')).toBeInTheDocument();
+    });
+
+    it('shows empty state when no revisions exist', async () => {
+      mockRevisionsData = { file_id: 'f1', revisions: [] };
+      render(<FilePreviewDialog {...docxProps} />);
+      fireEvent.click(screen.getByRole('button', { name: 'com_ui_tracked_changes' }));
+      await waitFor(() =>
+        expect(screen.getByText('com_ui_revision_none')).toBeInTheDocument(),
+      );
+    });
+
+    it('shows error state with retry on fetch failure', async () => {
+      mockRevisionsError = true;
+      render(<FilePreviewDialog {...docxProps} />);
+      fireEvent.click(screen.getByRole('button', { name: 'com_ui_tracked_changes' }));
+      await waitFor(() =>
+        expect(screen.getByText('com_ui_revision_error')).toBeInTheDocument(),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'com_ui_retry' }));
+      expect(mockRefetchRevisions).toHaveBeenCalled();
+    });
+
+    it('resolves a single revision and shows the saved-as-new panel', async () => {
+      mockRevisionsData = sampleRevisions;
+      render(<FilePreviewDialog {...docxProps} />);
+      fireEvent.click(screen.getByRole('button', { name: 'com_ui_tracked_changes' }));
+      await waitFor(() => expect(screen.getByText('Added clause')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByRole('button', { name: 'com_ui_revision_accept 1' }));
+      await waitFor(() =>
+        expect(mockResolveMutateAsync).toHaveBeenCalledWith({
+          fileId: 'f1',
+          action: 'accept',
+          ids: ['1'],
+        }),
+      );
+      await waitFor(() =>
+        expect(screen.getByText(/com_ui_revision_saved_as/)).toBeInTheDocument(),
+      );
+      expect(screen.getByText(/contract_resolved.docx/)).toBeInTheDocument();
+    });
+
+    it('resolves all supported revisions with Accept All', async () => {
+      mockRevisionsData = sampleRevisions;
+      render(<FilePreviewDialog {...docxProps} />);
+      fireEvent.click(screen.getByRole('button', { name: 'com_ui_tracked_changes' }));
+      await waitFor(() => expect(screen.getByText('Added clause')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByRole('button', { name: /com_ui_revision_accept_all/ }));
+      await waitFor(() =>
+        expect(mockResolveMutateAsync).toHaveBeenCalledWith({
+          fileId: 'f1',
+          action: 'accept',
+          ids: ['1', '2'],
+        }),
+      );
+    });
+
+    it('hides per-row buttons for unsupported revision types', async () => {
+      mockRevisionsData = sampleRevisions;
+      render(<FilePreviewDialog {...docxProps} />);
+      fireEvent.click(screen.getByRole('button', { name: 'com_ui_tracked_changes' }));
+      await waitFor(() => expect(screen.getByText('Bold formatting')).toBeInTheDocument());
+      expect(screen.queryByRole('button', { name: 'com_ui_revision_accept 3' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'com_ui_revision_reject 3' })).toBeNull();
+    });
+
+    it('returns to preview when Back is clicked', async () => {
+      mockRevisionsData = sampleRevisions;
+      render(<FilePreviewDialog {...docxProps} />);
+      fireEvent.click(screen.getByRole('button', { name: 'com_ui_tracked_changes' }));
+      await waitFor(() => expect(screen.getByText('Added clause')).toBeInTheDocument());
+      fireEvent.click(screen.getByRole('button', { name: /com_ui_back/ }));
+      expect(screen.queryByText('Added clause')).toBeNull();
+    });
+
+    it('shows resolve error message on mutation failure', async () => {
+      mockRevisionsData = sampleRevisions;
+      mockResolveError = true;
+      mockResolveMutateAsync.mockRejectedValue(new Error('engine failed'));
+      render(<FilePreviewDialog {...docxProps} />);
+      fireEvent.click(screen.getByRole('button', { name: 'com_ui_tracked_changes' }));
+      await waitFor(() => expect(screen.getByText('Added clause')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByRole('button', { name: 'com_ui_revision_accept 1' }));
+      await waitFor(() =>
+        expect(screen.getByText('com_ui_revision_resolve_error')).toBeInTheDocument(),
+      );
+    });
   });
 });

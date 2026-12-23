@@ -1225,6 +1225,19 @@ export const getFileRender = async (file_id: string): Promise<AxiosResponse> => 
   });
 };
 
+export const getFileRevisions = async (
+  file_id: string,
+): Promise<f.TFileRevisionsResponse> => {
+  return request.get(`${endpoints.files()}/revisions/${file_id}`);
+};
+
+export const resolveFileRevisions = async (
+  file_id: string,
+  payload: f.TResolveRevisionsRequest,
+): Promise<f.TResolveRevisionsResponse> => {
+  return request.post(`${endpoints.files()}/revisions/${file_id}/resolve`, payload);
+};
+
 export const getFileDownloadURL = async (
   userId: string,
   file_id: string,

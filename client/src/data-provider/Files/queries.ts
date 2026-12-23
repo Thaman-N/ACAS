@@ -1,7 +1,7 @@
 import { useRecoilValue } from 'recoil';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileSources, QueryKeys, DynamicQueryKeys, dataService } from 'librechat-data-provider';
-import type { QueryObserverResult, UseQueryOptions } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { FileSources, QueryKeys, DynamicQueryKeys, MutationKeys, dataService } from 'librechat-data-provider';
+import type { QueryObserverResult, UseMutationResult, UseQueryOptions } from '@tanstack/react-query';
 import type t from 'librechat-data-provider';
 import {
   addFileToCache,
@@ -333,4 +333,34 @@ export const useFilePreview = (
       enabled: !!file_id && (config?.enabled ?? true),
     },
   );
+};
+
+
+/** Tracked-changes list for a .docx file. Disabled by default; call refetch() when the review UI opens. */
+export const useFileRevisions = (fileId?: string): QueryObserverResult<t.TFileRevisionsResponse> =>
+  useQuery(
+    [QueryKeys.fileRevisions, fileId],
+    async () => {
+      if (!fileId) {
+        throw new Error('File identity unavailable');
+      }
+      return dataService.getFileRevisions(fileId);
+    },
+    { enabled: false, retry: false, cacheTime: 0 },
+  );
+
+/** Resolve (accept/reject) tracked changes; server saves result as a NEW file. Original is untouched. */
+export const useResolveRevisions = (): UseMutationResult<
+  t.TResolveRevisionsResponse,
+  unknown,
+  { fileId: string; action: 'accept' | 'reject'; ids?: string[]; conversationId?: string }
+> => {
+  const queryClient = useQueryClient();
+  return useMutation([MutationKeys.fileRevisionsResolve], {
+    mutationFn: ({ fileId, action, ids, conversationId }) =>
+      dataService.resolveFileRevisions(fileId, { action, ids, conversationId }),
+    onSuccess: () => {
+      queryClient.invalidateQueries([QueryKeys.files]);
+    },
+  });
 };
