@@ -77,3 +77,8 @@ documentRendering:
   baseUrl: "http://renderer:3000"
   timeoutMs: 60000
   maxFileBytes: 20971520
+
+# Schedules (experimental, default-off in LibreChat v1).
+# Enables the /api/schedules CRUD + fire engine for recurring agent runs.
+interface:
+  schedules: true

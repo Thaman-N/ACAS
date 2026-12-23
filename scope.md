@@ -85,7 +85,7 @@ Deferred but not dismissed — if it turns out to be simple wiring, could pull f
 | Sub-item | Status |
 |---|---|
 | 2.1 Multi-step, tools, ask user | ✅ HAVE |
-| 2.1 Background, parallel, scheduling | ❓ UNTESTED — **item 5** |
+| 2.1 Background, parallel, scheduling | ✅ HAVE — schedules verified 2026-12-23 |
 | 2.2 Plan preview/edit/approve | ❌ MISSING — **item 4** |
 | 2.2 Follow progress, review steps | ✅ HAVE |
 | 2.3 Manual model selection | ✅ HAVE |
@@ -118,7 +118,7 @@ Config in `librechat.acas.yaml` (uncommitted).
 2. ~~**Item 2** — §2.5 skill mechanism test~~ **DONE 2026-12-23**
 3. ~~**Item 3** — Per-change accept/reject UI~~ **DONE 2026-12-23**
 4. **Item 4** — Plan preview/approval UI (§2.2). Harvey's "here's my plan, approve?" before executing.
-5. **Item 5** — Schedules/background verify (§2.1, §2.6). LibreChat has primitives, untested.
+5. ~~**Item 5** — Schedules/background verify~~ **DONE 2026-12-23** — Enabled via `interface.schedules: true` + `SCHEDULES_SINGLE_PROCESS=true`. CRUD + fire-now live-verified: created schedule, fired, agent responded, cleaned up.
 6. **Item 6** — Folders within Projects (§3.1). Small UI feature.
 7. **Item 7** — Scale + OCR (§3.2). ANN index for thousands of files, OCR for scanned PDFs.
    Naive/basic "2024 RAG tutorial" style is fine — worker-authorized.
