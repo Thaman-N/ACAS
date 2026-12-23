@@ -91,7 +91,7 @@ ACAS is a self-hosted legal-document assistant that adds document-native AI capa
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-username/acas.git
+git clone https://github.com/Thaman-N/ACAS.git
 cd acas
 
 # Copy and configure environment
