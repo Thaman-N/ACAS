@@ -2838,6 +2838,250 @@ describe('createToolExecuteHandler', () => {
     });
   });
 
+  describe('read_file SKILL.md auto-primes bundled files into the code sandbox', () => {
+    /* Option A: when the model reads a skill's SKILL.md via read_file instead
+     * of invoking the skill tool, the bundled scripts must still land in the
+     * sandbox — otherwise the model reads instructions referencing
+     * /mnt/data/skills/{name}/... paths that were never mounted and burns
+     * turns on missing-path errors in bash_tool. */
+
+    function createReadFilePrimingHandler(params: {
+      skillName: string;
+      fileCount: number;
+      codeEnvAvailable: boolean;
+      batchUploadCodeEnvFiles?: ToolExecuteOptions['batchUploadCodeEnvFiles'];
+      onSkillResolved?: ToolExecuteOptions['onSkillResolved'];
+    }) {
+      const {
+        skillName,
+        fileCount,
+        codeEnvAvailable,
+        batchUploadCodeEnvFiles,
+        onSkillResolved,
+      } = params;
+      const loadTools: ToolExecuteOptions['loadTools'] = jest.fn(async () => ({
+        loadedTools: [],
+        configurable: {
+          accessibleSkillIds: skillsInScope(),
+          codeEnvAvailable,
+          req: {
+            user: { id: 'user-1', tenantId: 'tenant-1' },
+            app: { locals: { codeApiUploadRegistry: createCodeApiUploadRegistry() } },
+            config: {
+              endpoints: {
+                agents: { codeApiUploadConcurrency: 1, codeApiMaxRetryWaitMs: 1_000 },
+              },
+            },
+          },
+        },
+      }));
+      const getSkillByName: ToolExecuteOptions['getSkillByName'] = jest.fn(async () => ({
+        _id: `${skillName}-id` as unknown as never,
+        name: skillName,
+        body: `# ${skillName} instructions\nRun scripts/do-thing.py via bash_tool.`,
+        fileCount,
+        version: 1,
+      }));
+      const listSkillFiles: ToolExecuteOptions['listSkillFiles'] = jest.fn(async () => [
+        {
+          relativePath: 'scripts/do-thing.py',
+          filename: 'do-thing.py',
+          filepath: `/storage/${skillName}/scripts/do-thing.py`,
+          source: 's3',
+          bytes: 256,
+        },
+      ]);
+      const getStrategyFunctions: ToolExecuteOptions['getStrategyFunctions'] = jest.fn(() => ({
+        getDownloadStream: jest.fn(async () => Readable.from(Buffer.from(''))),
+      }));
+      return createToolExecuteHandler({
+        loadTools,
+        getSkillByName,
+        listSkillFiles,
+        getStrategyFunctions,
+        batchUploadCodeEnvFiles,
+        onSkillResolved,
+      });
+    }
+
+    it('primes bundled files when read_file reads SKILL.md with codeEnvAvailable + fileCount > 0', async () => {
+      const batchUploadCodeEnvFiles = jest.fn(async () => ({
+        storage_session_id: 'session-read-prime',
+        files: [
+          { fileId: 'file-py', filename: 'skills/docx/scripts/do-thing.py' },
+        ],
+      }));
+      const handler = createReadFilePrimingHandler({
+        skillName: 'docx',
+        fileCount: 1,
+        codeEnvAvailable: true,
+        batchUploadCodeEnvFiles,
+      });
+
+      const [result] = await invokeHandler(handler, [
+        {
+          id: 'call_read_auto_prime',
+          name: Constants.READ_FILE,
+          args: { path: 'docx/SKILL.md' },
+        },
+      ]);
+
+      expect(result.status).toBe('success');
+      expect(result.content).toContain('docx instructions');
+      expect(batchUploadCodeEnvFiles).toHaveBeenCalled();
+      /* Success: no degradation note appended */
+      expect(result.content).not.toContain('could not be loaded');
+    });
+
+    it('does NOT prime when fileCount is 0 (no bundled files to mount)', async () => {
+      const batchUploadCodeEnvFiles = jest.fn();
+      const handler = createReadFilePrimingHandler({
+        skillName: 'no-files-skill',
+        fileCount: 0,
+        codeEnvAvailable: true,
+        batchUploadCodeEnvFiles,
+      });
+
+      const [result] = await invokeHandler(handler, [
+        {
+          id: 'call_read_no_files',
+          name: Constants.READ_FILE,
+          args: { path: 'no-files-skill/SKILL.md' },
+        },
+      ]);
+
+      expect(result.status).toBe('success');
+      expect(batchUploadCodeEnvFiles).not.toHaveBeenCalled();
+    });
+
+    it('does NOT prime when codeEnvAvailable is false', async () => {
+      const batchUploadCodeEnvFiles = jest.fn();
+      const handler = createReadFilePrimingHandler({
+        skillName: 'no-codeenv-skill',
+        fileCount: 3,
+        codeEnvAvailable: false,
+        batchUploadCodeEnvFiles,
+      });
+
+      const [result] = await invokeHandler(handler, [
+        {
+          id: 'call_read_no_codeenv',
+          name: Constants.READ_FILE,
+          args: { path: 'no-codeenv-skill/SKILL.md' },
+        },
+      ]);
+
+      expect(result.status).toBe('success');
+      expect(batchUploadCodeEnvFiles).not.toHaveBeenCalled();
+    });
+
+    it('appends a degradation note to the SKILL.md body when priming fails', async () => {
+      const batchUploadCodeEnvFiles = jest.fn(async () => {
+        throw new Error('upload failed: 429 rate limited');
+      });
+      const handler = createReadFilePrimingHandler({
+        skillName: 'failing-skill',
+        fileCount: 1,
+        codeEnvAvailable: true,
+        batchUploadCodeEnvFiles,
+      });
+
+      const [result] = await invokeHandler(handler, [
+        {
+          id: 'call_read_prime_fail',
+          name: Constants.READ_FILE,
+          args: { path: 'failing-skill/SKILL.md' },
+        },
+      ]);
+
+      /* The SKILL.md body is still returned — only the files failed */
+      expect(result.status).toBe('success');
+      expect(result.content).toContain('failing-skill instructions');
+      expect(result.content).toContain('could not be loaded into the code environment');
+      expect(result.content).toContain('/mnt/data/skills/failing-skill/');
+    });
+
+    it('calls onSkillResolved so future turns know the skill was used', async () => {
+      const onSkillResolved = jest.fn();
+      const batchUploadCodeEnvFiles = jest.fn(async () => ({
+        storage_session_id: 'session-resolved',
+        files: [{ fileId: 'file-py', filename: 'skills/docx/scripts/do-thing.py' }],
+      }));
+      const handler = createReadFilePrimingHandler({
+        skillName: 'docx',
+        fileCount: 1,
+        codeEnvAvailable: true,
+        batchUploadCodeEnvFiles,
+        onSkillResolved,
+      });
+
+      await invokeHandler(handler, [
+        {
+          id: 'call_read_resolved',
+          name: Constants.READ_FILE,
+          args: { path: 'docx/SKILL.md' },
+        },
+      ]);
+
+      expect(onSkillResolved).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'docx', version: 1 }),
+        expect.anything(),
+      );
+    });
+
+    it('does NOT prime for non-SKILL.md read_file paths (e.g. bundled file reads)', async () => {
+      const batchUploadCodeEnvFiles = jest.fn(async () => ({
+        storage_session_id: 'session-should-not-happen',
+        files: [],
+      }));
+      const getSkillFileByPath = jest.fn(async () => ({
+        file_id: 'file-id',
+        content: 'print("hello")',
+        isBinary: false,
+        mimeType: 'text/x-python',
+        bytes: 256,
+        filepath: '/storage/docx/scripts/do-thing.py',
+        source: 's3',
+        relativePath: 'scripts/do-thing.py',
+      }));
+      /* Build handler with getSkillFileByPath for the bundled-file read path */
+      const handlerWithFileRead = createToolExecuteHandler({
+        loadTools: jest.fn(async () => ({
+          loadedTools: [],
+          configurable: {
+            accessibleSkillIds: skillsInScope(),
+            codeEnvAvailable: true,
+          },
+        })),
+        getSkillByName: jest.fn(async () => ({
+          _id: 'docx-id' as unknown as never,
+          name: 'docx',
+          body: '# docx',
+          fileCount: 1,
+          version: 1,
+        })),
+        getSkillFileByPath,
+        listSkillFiles: jest.fn(async () => []),
+        getStrategyFunctions: jest.fn(() => ({
+          getDownloadStream: jest.fn(async () => Readable.from(Buffer.from(''))),
+        })),
+        batchUploadCodeEnvFiles,
+      });
+
+      const [result] = await invokeHandler(handlerWithFileRead, [
+        {
+          id: 'call_read_bundled',
+          name: Constants.READ_FILE,
+          args: { path: 'docx/scripts/do-thing.py' },
+        },
+      ]);
+
+      /* Reading a bundled file via read_file reads from storage — it should
+       * NOT trigger sandbox priming (that's the SKILL.md path's job) */
+      expect(batchUploadCodeEnvFiles).not.toHaveBeenCalled();
+    });
+  });
+
   describe('skill tool codeEnvAvailable gate (sandbox file priming)', () => {
     const { Types } = jest.requireActual('mongoose') as typeof import('mongoose');
     const SKILL_ID = new Types.ObjectId();

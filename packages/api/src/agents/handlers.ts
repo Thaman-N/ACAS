@@ -4655,6 +4655,7 @@ async function handleReadFileCall(
   req?: ServerRequest,
   onSandboxReadSuccess?: () => void,
   signal?: AbortSignal,
+  rateLimitBudget?: import('~/utils').CodeApiRateLimitBudget,
 ): Promise<ToolExecuteResult> {
   const { getSkillByName, getSkillFileByPath, getStrategyFunctions, updateSkillFileContent } =
     options;
@@ -4977,7 +4978,43 @@ async function handleReadFileCall(
     if (filtered != null) {
       return filtered;
     }
-    return localTextReadResult(tc, args.path, skill.body, `File: ${args.path}\n\n`);
+
+    /* Auto-prime bundled files into the code sandbox when the model reads
+     * a skill's SKILL.md via read_file instead of invoking the skill tool.
+     * Without this, the model reads instructions referencing sandbox paths
+     * (e.g. scripts/revisions.py) that were never mounted, then burns turns
+     * on missing-path errors in bash_tool. Reading the instructions now
+     * materializes the scripts — same priming path the skill tool uses.
+     * Failures degrade gracefully: the SKILL.md body is still returned with
+     * a note, since the body itself already passed content filtering. */
+    let skillMdContent = skill.body;
+    if (codeEnvAvailable && skill.fileCount > 0) {
+      const { result: primeResult } = await primeSkillFilesIntoCodeEnv({
+        skill,
+        options,
+        req,
+        codeExecutionContext,
+        signal,
+        rateLimitBudget,
+      });
+      options.onSkillResolved?.(
+        {
+          id: skill._id.toString(),
+          name: skill.name,
+          version: skill.version,
+          contentDigest: createSkillContentDigest(skill.body),
+        },
+        {},
+      );
+      if (!primeResult) {
+        skillMdContent +=
+          `\n\nNote: this skill's bundled files could not be loaded into the code environment ` +
+          `(upload failed or was rate-limited). Paths under /mnt/data/${SKILL_FILE_PREFIX}${skill.name}/ ` +
+          `are NOT available to bash or code execution this turn. Use the read_file tool to view bundled files instead.`;
+      }
+    }
+
+    return localTextReadResult(tc, args.path, skillMdContent, `File: ${args.path}\n\n`);
   }
 
   /* Bundled skill files are primed into the sandbox under the `skills/`
@@ -5209,6 +5246,76 @@ async function handleReadFileCall(
   }
 }
 
+/**
+ * Primes a skill's bundled files into the code execution sandbox.
+ * Shared by the skill tool handler and the read_file SKILL.md auto-prime
+ * path (Option A: reading a skill's instructions materializes its scripts).
+ *
+ * The caller is responsible for the `codeEnvAvailable && skill.fileCount > 0`
+ * gate — this helper handles the dependency-availability gate and the prime
+ * call itself. Abort errors are re-thrown; all other errors are logged and
+ * returned so each caller can map them to its own response shape (the skill
+ * tool returns an error result on content-filter; read_file degrades with a
+ * note appended to the SKILL.md body).
+ */
+async function primeSkillFilesIntoCodeEnv(params: {
+  skill: {
+    _id: Types.ObjectId | string;
+    name: string;
+    body: string;
+    frontmatter?: Record<string, unknown>;
+    version: number;
+  };
+  options: ToolExecuteOptions;
+  req?: ServerRequest;
+  codeExecutionContext: CodeExecutionContext | undefined;
+  signal?: AbortSignal;
+  rateLimitBudget?: import('~/utils').CodeApiRateLimitBudget;
+}): Promise<{ result: PrimeSkillFilesResult | null; error: unknown | null }> {
+  const { skill, options, req, codeExecutionContext, signal, rateLimitBudget } = params;
+  const {
+    listSkillFiles,
+    getStrategyFunctions,
+    batchUploadCodeEnvFiles,
+    getSessionInfo,
+    checkIfActive,
+    updateSkillFileCodeEnvIds,
+  } = options;
+
+  if (!req || !listSkillFiles || !getStrategyFunctions || !batchUploadCodeEnvFiles) {
+    return { result: null, error: null };
+  }
+
+  try {
+    signal?.throwIfAborted();
+    const skillFiles = await listSkillFiles(skill._id);
+    signal?.throwIfAborted();
+    const result = await primeSkillFiles({
+      skill,
+      skillFiles,
+      req,
+      getStrategyFunctions,
+      batchUploadCodeEnvFiles,
+      getSessionInfo,
+      checkIfActive,
+      updateSkillFileCodeEnvIds,
+      codeExecutionContext,
+      signal,
+      rateLimitBudget,
+    });
+    return { result, error: null };
+  } catch (error) {
+    if (isAbortError(error)) {
+      throw error;
+    }
+    logger.error(
+      `[primeSkillFilesIntoCodeEnv] Failed to prime files for skill "${skill.name}":`,
+      error instanceof Error ? error.message : error,
+    );
+    return { result: null, error };
+  }
+}
+
 async function handleSkillToolCall(
   tc: ToolCallRequest,
   mergedConfigurable: Record<string, unknown>,
@@ -5218,15 +5325,7 @@ async function handleSkillToolCall(
   signal?: AbortSignal,
   rateLimitBudget?: import('~/utils').CodeApiRateLimitBudget,
 ): Promise<ToolExecuteResult> {
-  const {
-    getSkillByName,
-    listSkillFiles,
-    getStrategyFunctions,
-    batchUploadCodeEnvFiles,
-    getSessionInfo,
-    checkIfActive,
-    updateSkillFileCodeEnvIds,
-  } = options;
+  const { getSkillByName } = options;
   const args = tc.args as { skillName?: string; args?: string };
   if (!args.skillName) {
     return {
@@ -5340,67 +5439,41 @@ async function handleSkillToolCall(
   // so this gate cannot be bypassed.
   const codeEnvAvailable = mergedConfigurable?.codeEnvAvailable === true;
   const codeExecutionContext = getCodeExecutionContext(mergedConfigurable);
-  if (
-    codeEnvAvailable &&
-    skill.fileCount > 0 &&
-    req &&
-    listSkillFiles &&
-    getStrategyFunctions &&
-    batchUploadCodeEnvFiles
-  ) {
-    let primeResult: PrimeSkillFilesResult | null = null;
-    try {
-      signal?.throwIfAborted();
-      const skillFiles = await listSkillFiles(skill._id);
-      signal?.throwIfAborted();
-      primeResult = await primeSkillFiles({
-        skill,
-        skillFiles,
-        req,
-        getStrategyFunctions,
-        batchUploadCodeEnvFiles,
-        getSessionInfo,
-        checkIfActive,
-        updateSkillFileCodeEnvIds,
-        codeExecutionContext,
-        signal,
-        rateLimitBudget,
-      });
-      if (primeResult) {
-        /* `session_id` at the top of the artifact is the (representative)
-         * execution session — ToolNode reads it for CodeSessionContext
-         * continuity. Per-file storage lives on each file's
-         * `storage_session_id`. Skill files carry `kind: 'skill'` and
-         * the skill's version so codeapi's sessionKey scopes the
-         * cache per-revision. */
-        artifact = {
-          session_id: primeResult.storage_session_id,
-          files: primeResult.files.map((f) => ({
-            id: f.id,
-            /* `resource_id` (skill `_id`) is what codeapi feeds into
-             * `<tenant>:skill:<id>:v:<version>` — without it the next
-             * /exec authorizer sees `resource_id: undefined` and 400s. */
-            resource_id: f.resource_id,
-            name: f.name,
-            storage_session_id: f.storage_session_id,
-            kind: 'skill',
-            version: skill.version,
-          })),
-        };
-      }
-    } catch (error) {
-      if (isAbortError(error)) {
-        throw error;
-      }
-      if (isContentFilterError(error)) {
-        return error instanceof ContentFilterError
-          ? errorResult(tc, modelBoundContentFilterErrorMessage(error.body))
-          : errorResult(tc, error.body.message);
-      }
-      logger.error(
-        `[handleSkillToolCall] Failed to prime files for skill "${args.skillName}":`,
-        error instanceof Error ? error.message : error,
-      );
+  if (codeEnvAvailable && skill.fileCount > 0) {
+    const { result: primeResult, error: primeError } = await primeSkillFilesIntoCodeEnv({
+      skill,
+      options,
+      req,
+      codeExecutionContext,
+      signal,
+      rateLimitBudget,
+    });
+    if (primeError != null && isContentFilterError(primeError)) {
+      return primeError instanceof ContentFilterError
+        ? errorResult(tc, modelBoundContentFilterErrorMessage(primeError.body))
+        : errorResult(tc, primeError.body.message);
+    }
+    if (primeResult) {
+      /* `session_id` at the top of the artifact is the (representative)
+       * execution session — ToolNode reads it for CodeSessionContext
+       * continuity. Per-file storage lives on each file's
+       * `storage_session_id`. Skill files carry `kind: 'skill'` and
+       * the skill's version so codeapi's sessionKey scopes the
+       * cache per-revision. */
+      artifact = {
+        session_id: primeResult.storage_session_id,
+        files: primeResult.files.map((f) => ({
+          id: f.id,
+          /* `resource_id` (skill `_id`) is what codeapi feeds into
+           * `<tenant>:skill:<id>:v:<version>` — without it the next
+           * /exec authorizer sees `resource_id: undefined` and 400s. */
+          resource_id: f.resource_id,
+          name: f.name,
+          storage_session_id: f.storage_session_id,
+          kind: 'skill',
+          version: skill.version,
+        })),
+      };
     }
     if (!primeResult) {
       /* Degrade loudly: without this note the model follows skill
@@ -7418,6 +7491,7 @@ export function createToolExecuteHandler(handlerOptions: ToolExecuteOptions): Ev
                                 sandboxReadSucceeded = true;
                               },
                               runSignal,
+                              batchCodeApiRateLimitBudget,
                             );
                           } else if (tc.name === SEARCH_WORKSPACE_TOOL_NAME) {
                             return handleWorkspaceSearchCall(
