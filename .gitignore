@@ -202,3 +202,19 @@ scripts/activity-labels/results/
 .stryker-tmp/
 __pycache__/
 *.pyc
+
+# Agent-generated working docs (untracked per owner request 2026-12-23)
+# These are internal working files, not project documentation.
+# Can be re-added individually later if needed for public docs.
+NEXT.md
+HANDOFF.md
+CONTEXT.md
+scope.md
+feature-triage.md
+features.md
+UPSTREAM.md
+tool-intent-spec.md
+docs/superpowers/
+docs/pipelines-overview.svg
+api/scripts/README.md
+integrations/rag-api/README.md
