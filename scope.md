@@ -117,12 +117,64 @@ Config in `librechat.acas.yaml` (uncommitted).
 1. ~~**Item 1** — Verify Memory~~ **DONE 2026-12-23**
 2. ~~**Item 2** — §2.5 skill mechanism test~~ **DONE 2026-12-23**
 3. ~~**Item 3** — Per-change accept/reject UI~~ **DONE 2026-12-23**
-4. **Item 4** — Plan preview/approval UI (§2.2). Harvey's "here's my plan, approve?" before executing.
+4. **Item 4** — Plan preview/approval UI (§2.2). **DEFERRED 2026-12-23** — see findings below.
 5. ~~**Item 5** — Schedules/background verify~~ **DONE 2026-12-23** — Enabled via `interface.schedules: true` + `SCHEDULES_SINGLE_PROCESS=true`. CRUD + fire-now live-verified: created schedule, fired, agent responded, cleaned up.
 6. ~~**Item 6** — Folders within Projects~~ **DONE 2026-12-23** — LibreChat already had the full tags backend (CRUD + assign + filter). Built the missing UI: TagEditDialog, menu item in ProjectChatOptions, tag badges on project rows. Deployed `acas-librechat:tag-folders-20261223T112800Z`.
 7. **Item 7** — Scale + OCR (§3.2). ANN index for thousands of files, OCR for scanned PDFs.
    Naive/basic "2024 RAG tutorial" style is fine — worker-authorized.
 8. **Bonus** — pptx skill end-to-end test (§2.5). Skill exists (57 files), never tested like docx.
+
+---
+
+## Item 4 Findings — Plan Preview/Approval (2026-12-23)
+
+### What LibreChat has
+- **Per-tool-call approval** (`ToolApproval.tsx`): agent calls a tool → run pauses →
+  user sees approve/reject/edit/respond. Modes: `ask`, `allow`, `chat`, `always`.
+  Configurable per-tool via `tool_options.approval_mode`.
+- **ask_user_question tool**: agent calls it, run pauses via LangGraph interrupt,
+  user answers, run resumes. Used for clarifying questions.
+
+### What LibreChat does NOT have
+- **Plan-level preview/approval**: no mechanism for the agent to present a plan
+  (numbered steps) and wait for approval before ANY tool executes.
+- Confirmed via web search: [GitHub issue #20091](https://github.com/LibreChat-AI/LibreChat/issues/20091)
+  is an **open feature request** for a "built-in plan tool for agents, shown as a
+  checklist in the chat" — not yet implemented.
+
+### What we tried
+1. **Prompt-based (Option A/D)**: Updated Documents agent instructions to
+   "BEFORE taking any action with tools, present your plan using the ask_user_question
+   tool... Wait for the user response before proceeding." Added `ask_user_question`
+   to the agent's tools array.
+   **Result: FAILED.** Live test — model ignored instructions completely, went
+   straight to `read_file` → `bash_tool` → done. No `ask_user_question` call.
+   Prompt-based behavioral control is unreliable.
+
+2. **Per-tool approval (Option B)**: Set `approval_mode: 'ask'` on all tools.
+   **Result: not tried** — user rejected as "nuisance" (pressing approve every
+   2 seconds).
+
+### Why it failed
+Plan-level approval requires **code-enforced pause/resume**, not prompt instructions.
+The model optimizes for task completion and will skip optional-looking steps.
+
+### What a proper implementation requires (Option C)
+- Custom `present_plan` tool with LangGraph interrupt (like `ask_user_question`)
+- SDK interrupt payload type + guard (~100 lines, external package)
+- Tool definition + registration (~220 lines)
+- Resume controller handling (~150 lines in already-massive file)
+- Run-level wiring: checkpointer, eager execution exclusion (~30 lines)
+- Frontend plan card + content part registration (~300 lines)
+- Frontend resume submission (~150 lines)
+- Tests (~400 lines)
+- **Total: ~1,350 lines across 10+ files**
+
+### Decision
+**DEFERRED.** The feature is valuable but the cost/benefit doesn't justify the
+build for a portfolio project. Revisit if:
+- LibreChat implements issue #20091 natively (then we just enable it)
+- The portfolio needs this specific differentiator and time permits
 
 ---
 
