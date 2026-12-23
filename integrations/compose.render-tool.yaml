@@ -26,10 +26,10 @@ services:
     # Chip left-padding removal on top: file chip drops pl (leftover icon space);
     # name now starts at the left border, right padding unchanged.
     # Skill auto-prime on top: read_file on a skill's SKILL.md now primes
-    # bundled files into the code sandbox (shared primeSkillFilesIntoCodeEnv
-    # helper extracted from the skill tool handler). Fixes the failure mode
-    # where the model reads instructions via read_file (storage) then burns
-    # turns on missing-script errors in bash_tool (sandbox).
+    # bundled files into the code sandbox AND returns the session artifact
+    # so ToolNode binds bash_tool to the same session. Two commits:
+    # 9f53388 (priming) + 1c065be (session artifact — without it files
+    # land in a different session than bash_tool uses, invisible).
     # Rollback: acas-librechat:revisions-review-20261223T081231Z
     # Tracked-changes review UI on top: GET/POST /api/files/revisions/:file_id
     # list and resolve .docx tracked changes via the revisions engine; resolve
@@ -41,7 +41,7 @@ services:
     # an inline-flex chip — that was the permanent mid-glyph cutoff); symmetric
     # px-2 padding restored.
     # Rollback: acas-librechat:cite-chip-no-left-pad-20261222T122447Z (sha 0b11676ea368), then the chain below.
-    image: acas-librechat:skill-autoprime-20261223T093943Z
+    image: acas-librechat:autoprime-fixed-20261223T104648Z
     pull_policy: never
     networks:
       - default
