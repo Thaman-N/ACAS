@@ -216,5 +216,6 @@ UPSTREAM.md
 tool-intent-spec.md
 docs/superpowers/
 docs/pipelines-overview.svg
+docs/eval-plan.md
 api/scripts/README.md
 integrations/rag-api/README.md
