@@ -1,0 +1,70 @@
+# BGE-M3 embeddings + cross-encoder reranker services
+#
+# Two deployment modes:
+#
+# 1. Docker (default, for cloners):
+#    docker compose -f docker-compose.yml -f compose.acas.yaml \
+#      -f integrations/compose.render-tool.yaml \
+#      -f integrations/compose.bge-reranker.yaml up -d
+#
+# 2. Host-based (local dev, uses existing Python venv with ML deps):
+#    ./integrations/embeddings-bge/start-host.sh &
+#    ./integrations/reranker/start-host.sh &
+#    Then use integrations/compose.bge-reranker-host.yaml instead.
+#
+# GPU: Uncomment the deploy.resources section after installing
+# nvidia-container-toolkit. CPU-only works out of the box.
+
+services:
+  embeddings-bge:
+    container_name: embeddings-bge
+    build:
+      context: ./integrations/embeddings-bge
+      dockerfile: Dockerfile
+    image: acas-embeddings-bge:latest
+    restart: unless-stopped
+    environment:
+      - EMBEDDING_MODEL=BAAI/bge-m3
+      - EMBEDDING_BATCH_SIZE=32
+      - EMBEDDING_MAX_LENGTH=1024
+    # GPU (uncomment after installing nvidia-container-toolkit):
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+    ports:
+      - "127.0.0.1:11435:11434"
+
+  reranker:
+    container_name: reranker
+    build:
+      context: ./integrations/reranker
+      dockerfile: Dockerfile
+    image: acas-reranker:latest
+    restart: unless-stopped
+    environment:
+      - RERANKER_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2
+    # GPU (uncomment after installing nvidia-container-toolkit):
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+    ports:
+      - "127.0.0.1:8001:8001"
+
+  rag_api:
+    environment:
+      EMBEDDINGS_PROVIDER: "ollama"
+      EMBEDDINGS_MODEL: "bge-m3"
+      OLLAMA_BASE_URL: "http://embeddings-bge:11434"
+      RERANKER_BASE_URL: "http://reranker:8001"
+      RERANKER_ENABLED: "true"
+      RERANKER_TOP_K: "15"
+      OPENAI_API_KEY: ""
+      RAG_OPENAI_API_KEY: ""

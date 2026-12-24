@@ -1,0 +1,26 @@
+# Host-based BGE-M3 + reranker (local dev only)
+# Use this when running embedding/reranker services directly on host
+# (e.g., using a Python venv with ML dependencies already installed).
+#
+# Start host services first:
+#   ./integrations/embeddings-bge/start-host.sh &
+#   ./integrations/reranker/start-host.sh &
+#
+# Then:
+#   docker compose -f docker-compose.yml -f compose.acas.yaml \
+#     -f integrations/compose.render-tool.yaml \
+#     -f integrations/compose.bge-reranker-host.yaml up -d
+
+services:
+  rag_api:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      EMBEDDINGS_PROVIDER: "ollama"
+      EMBEDDINGS_MODEL: "bge-m3"
+      OLLAMA_BASE_URL: "http://host.docker.internal:11435"
+      RERANKER_BASE_URL: "http://host.docker.internal:8001"
+      RERANKER_ENABLED: "true"
+      RERANKER_TOP_K: "15"
+      OPENAI_API_KEY: ""
+      RAG_OPENAI_API_KEY: ""

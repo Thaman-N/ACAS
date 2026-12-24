@@ -23,6 +23,7 @@ from fastapi import (
     Query,
     status,
 )
+import httpx
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from functools import lru_cache
@@ -81,6 +82,43 @@ def _apply_distance_threshold(documents):
     if VECTOR_DB_TYPE == VectorDBType.ATLAS_MONGO:
         return documents
     return [(doc, score) for doc, score in documents if score <= RAG_DISTANCE_THRESHOLD]
+
+
+# --- Cross-encoder reranker (optional) ---
+RERANKER_ENABLED = os.getenv("RERANKER_ENABLED", "false").lower() == "true"
+RERANKER_BASE_URL = os.getenv("RERANKER_BASE_URL", "http://reranker:8001")
+RERANKER_TOP_K = int(os.getenv("RERANKER_TOP_K", "15"))
+
+
+async def _rerank_documents(query: str, documents: List) -> List:
+    """Rerank (doc, score) tuples using the cross-encoder service.
+
+    Falls back to original order if the reranker is disabled or unavailable.
+    """
+    if not RERANKER_ENABLED or not documents:
+        return documents
+
+    texts = [doc.page_content for doc, _ in documents]
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                f"{RERANKER_BASE_URL}/rerank",
+                json={"query": query, "documents": texts, "top_k": RERANKER_TOP_K},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        # Reorder documents by reranker indices, keep original scores
+        reranked = [documents[i] for i in data["indices"] if i < len(documents)]
+        logger.info(
+            "Reranked %d -> %d documents | query=%.50s",
+            len(documents),
+            len(reranked),
+            query,
+        )
+        return reranked
+    except Exception as e:
+        logger.warning("Reranker unavailable, using original order: %s", e)
+        return documents
 
 
 from app.constants import ERROR_MESSAGES
@@ -571,7 +609,9 @@ async def query_embeddings_by_file_id(
                 filter=query_filter,
             )
 
-        return _apply_distance_threshold(documents)
+        documents = _apply_distance_threshold(documents)
+        documents = await _rerank_documents(body.query, documents)
+        return documents
 
     except HTTPException as http_exc:
         logger.error(
@@ -1515,6 +1555,7 @@ async def query_embeddings_by_file_ids(request: Request, body: QueryMultipleBody
             )
 
         documents = _apply_distance_threshold(documents)
+        documents = await _rerank_documents(body.query, documents)
 
         # Ensure documents list is not empty
         if not documents:

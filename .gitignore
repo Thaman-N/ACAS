@@ -219,3 +219,11 @@ docs/pipelines-overview.svg
 docs/eval-plan.md
 api/scripts/README.md
 integrations/rag-api/README.md
+
+# Jupyter notebooks (local development)
+notebooks/
+
+# Evaluation datasets (local only)
+datasets/
+cache/
+results/

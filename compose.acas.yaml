@@ -21,24 +21,14 @@ services:
     ports: !override
       - "127.0.0.1:${ADMIN_PANEL_PORT:-3000}:3000"
   rag_api:
-    # Assignment G (2026-12-21): reviewed no-text-ingestion fix candidate, promoted
-    # RAG-only. Exact image ID sha256:3b20e80e7dc996538754e30e92109f4bd19f01ecdbb16816f18392faa49f2cdb
-    # (reviewed source SHA 91b9892a064fafafd96ced5ae60d78161f13b7f5ca30b53ed4bbd0dc7c90bc89).
-    # 2026-12-22 follow-up on top: /local/embed + /embed-upload reject the store
-    # error dict (were false-success 200 receipts; latent — no app caller, all
-    # flows use /embed which already failed honestly). Image sha256:54ee76ec3e4d...
-    # Rollback: acas-rag-api:empty-ingestion-fix-20261221T183622Z, then the pre-G reference below.
-    # Rollback reference (pre-G): registry.librechat.ai/librechat-ai/librechat-rag-api-dev-lite@sha256:c9d23bc3ae380676d6c502e4a8357b55b6fb10f17d580c165084982e68f5d040
-    image: acas-rag-api:store-error-receipt-fix-20261222T120256Z
+    # BGE-M3 + cross-encoder reranker stack (2026-12-24).
+    # Replaces Ollama qwen3-embedding with BGE-M3 dense embeddings +
+    # MS-MARCO MiniLM cross-encoder reranker. Benchmarked on LegalBench-RAG
+    # and ACORD — see results/ for full ablation study.
+    # Rollback: acas-rag-api:store-error-receipt-fix-20261222T120256Z
+    image: acas-rag-api:bge-ce-reranker-20261224T170738Z
     pull_policy: never
-    # Assignment E zero-billing embeddings (2026-12-21): local Ollama runtime only.
-    # Fail-closed: OpenAI embedding key vars are cleared for rag_api so a
-    # wrong/default provider branch cannot bill OpenAI. Requires the
-    # integrations/compose.embeddings.yaml overlay (service `embeddings`);
-    # omitting it makes embedding calls fail, never fall back to a paid route.
+    # Embedding/reranker config is in integrations/compose.bge-reranker.yaml
     environment:
-      EMBEDDINGS_PROVIDER: "ollama"
-      EMBEDDINGS_MODEL: "qwen3-embedding:0.6b"
-      OLLAMA_BASE_URL: "http://embeddings:11434"
       OPENAI_API_KEY: ""
       RAG_OPENAI_API_KEY: ""

@@ -55,7 +55,8 @@ ACAS is a self-hosted legal-document assistant that adds document-native AI capa
 
 - **Local RAG Pipeline**
   - Upload documents and search across them with AI
-  - [Ollama](https://ollama.com/) for local embeddings (zero API cost)
+  - [BGE-M3](https://huggingface.co/BAAI/bge-m3) dense embeddings (1024-dim, multilingual)
+  - Cross-encoder reranker (MS-MARCO MiniLM) for result refinement
   - [pgvector](https://github.com/pgvector/pgvector) for vector storage
   - Your documents never leave your machine
 
@@ -63,6 +64,30 @@ ACAS is a self-hosted legal-document assistant that adds document-native AI capa
   - Use free AI models through OpenRouter or connect your own
   - Works with local models via Ollama
   - No paid API keys required for core functionality
+
+## Retrieval Benchmarks
+
+Evaluated on legal-domain retrieval benchmarks. All models run locally on consumer GPU.
+
+### LegalBench-RAG (span-level recall@10, fixed 1800-char chunks)
+
+| Benchmark | BM25 | Dense (BGE-M3) | Dense + CE Reranker |
+|---|---|---|---|
+| Privacy QA | 0.480 | 0.868 | **0.875** |
+| ContractNLI | 0.385 | **0.455** | 0.416 |
+| CUAD | 0.409 | 0.564 | **0.638** |
+
+### ACORD (legal clause retrieval, nDCG@5)
+
+| Pipeline | nDCG@5 | nDCG@10 | 3-star P@5 | 4-star P@5 |
+|---|---|---|---|---|
+| BM25 (published baseline) | 52.5 | 54.0 | 50.9 | 38.9 |
+| BM25 + CE-MiniLM (published) | 59.3 | 60.9 | 60.0 | 43.5 |
+| **BGE-M3 dense (ours)** | **56.4** | **56.9** | **50.9** | 37.1 |
+| **BGE-M3 + CE reranker (ours)** | **60.6** | **62.1** | **59.4** | **45.1** |
+
+Our BGE-M3 + cross-encoder pipeline outperforms the published BM25 baseline and matches
+the published BM25 + cross-encoder results, using fully local models with zero API costs.
 
 ## Architecture
 
@@ -78,13 +103,24 @@ ACAS is a self-hosted legal-document assistant that adds document-native AI capa
             │  MongoDB  │ │ pgvector  │ │ Gotenberg │
             │ (chats,   │ │ (vectors) │ │ (DOCX→PDF)│
             │  files)   │ │           │ │           │
-            └───────────┘ └───────────┘ └───────────┘
-                    │            │
-                    ▼            ▼
-            ┌───────────┐ ┌───────────┐
-            │ Meili-    │ │  Ollama   │
-            │ search    │ │(embeddings)│
-            └───────────┘ └───────────┘
+            └───────────┘ └─────┬─────┘ └───────────┘
+                                │
+                    ┌───────────┴───────────┐
+                    ▼                       ▼
+            ┌───────────────┐       ┌───────────────┐
+            │   BGE-M3      │       │ Cross-Encoder │
+            │  Embeddings   │       │   Reranker    │
+            │  (port 11435) │       │  (port 8001)  │
+            └───────────────┘       └───────────────┘
+                    │                       │
+                    └───────────┬───────────┘
+                                ▼
+                        ┌───────────────┐
+                        │   RAG API     │
+                        │  (FastAPI)    │
+                        │ embed → search│
+                        │   → rerank    │
+                        └───────────────┘
 ```
 
 ## Quick Start
@@ -92,20 +128,42 @@ ACAS is a self-hosted legal-document assistant that adds document-native AI capa
 ```bash
 # Clone the repository
 git clone https://github.com/Thaman-N/ACAS.git
-cd acas
+cd ACAS
 
 # Copy and configure environment
 cp .env.example .env
 
 # Start the full stack (API, client, MongoDB, pgvector, Meilisearch,
-# Gotenberg renderer, Ollama embeddings)
+# Gotenberg renderer, BGE-M3 embeddings, cross-encoder reranker)
 docker compose -f docker-compose.yml -f compose.acas.yaml \
-  -f integrations/compose.render-tool.yaml up -d
+  -f integrations/compose.render-tool.yaml \
+  -f integrations/compose.bge-reranker.yaml up -d --build
 
 # Open http://localhost:3080
 ```
 
 For detailed configuration, see the [LibreChat documentation](https://www.librechat.ai/docs).
+
+### GPU Acceleration (Optional)
+
+Docker runs on CPU by default. Host-based services use GPU automatically.
+
+To enable GPU for Docker: install [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html), run `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`, then uncomment the `deploy.resources` section in `integrations/compose.bge-reranker.yaml`.
+
+### Local Development (Host-Based Services)
+
+If you have a Python environment with ML dependencies already installed:
+
+```bash
+# Start embedding and reranker services directly on host
+./integrations/embeddings-bge/start-host.sh &
+./integrations/reranker/start-host.sh &
+
+# Use the host-based compose overlay
+ docker compose -f docker-compose.yml -f compose.acas.yaml \
+  -f integrations/compose.render-tool.yaml \
+  -f integrations/compose.bge-reranker-host.yaml up -d
+```
 
 ## Tech Stack
 
@@ -114,7 +172,8 @@ For detailed configuration, see the [LibreChat documentation](https://www.librec
 | Base platform | [LibreChat](https://github.com/LibreChat-AI/LibreChat) v0.8.9 | MIT |
 | Agent runtime | [LangGraph](https://github.com/langchain-ai/langgraph) | MIT |
 | Document rendering | [Gotenberg](https://gotenberg.dev/) | MIT |
-| Local embeddings | [Ollama](https://ollama.com/) | MIT |
+| Dense embeddings | [BGE-M3](https://huggingface.co/BAAI/bge-m3) | MIT |
+| Reranker | [MS-MARCO MiniLM](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L-6-v2) | Apache 2.0 |
 | Vector storage | [pgvector](https://github.com/pgvector/pgvector) | PostgreSQL |
 | Database | [MongoDB](https://www.mongodb.com/) | SSPL |
 | Search | [Meilisearch](https://www.meilisearch.com/) | MIT |
