@@ -89,6 +89,23 @@ Evaluated on legal-domain retrieval benchmarks. All models run locally on consum
 Our BGE-M3 + cross-encoder pipeline outperforms the published BM25 baseline and matches
 the published BM25 + cross-encoder results, using fully local models with zero API costs.
 
+## Uploading Documents
+
+LibreChat has two upload modes, and the right one depends on what you need:
+
+| Mode | How | What happens | Best for |
+|---|---|---|---|
+| **File Search (RAG)** | Attach menu → **Upload for File Search** | File is chunked, embedded with BGE-M3, stored in pgvector. Agent retrieves relevant passages via `file_search` tool with inline citations. | Large documents, cited answers, multi-document Q&A |
+| **Message attachment** | Attach menu → default upload (in a non-agent chat) | Full text is loaded into the LLM context window. Agent reads the entire document inline. | Small documents, quick one-off questions |
+
+**Important:** In an agent conversation, the default upload may not attach the file to the
+message context. Always use **Upload for File Search** when you want the agent to retrieve
+and cite from the document. Files uploaded this way persist in the agent's knowledge base
+across conversations.
+
+The agent must have the `file_search` tool enabled for RAG to work. The included
+"ACAS Documents" agent has it pre-configured.
+
 ## Architecture
 
 ```
