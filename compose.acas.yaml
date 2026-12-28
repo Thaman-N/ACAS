@@ -19,15 +19,15 @@ services:
   admin-panel:
     image: registry.librechat.ai/librechat-ai/librechat-admin-panel@sha256:82b854f1fac63543b93ec0c8e80bd51fd0b1ed9a5cf6aefbbab6fafd0be77367
     ports: !override
-      - "127.0.0.1:${ADMIN_PANEL_PORT:-3000}:3000"
+      - "127.0.0.1:${ADMIN_PANEL_PORT:-3000}:${ADMIN_PANEL_PORT:-3000}"
   rag_api:
-    # BGE-M3 + cross-encoder reranker stack (2026-12-24).
-    # Replaces Ollama qwen3-embedding with BGE-M3 dense embeddings +
-    # MS-MARCO MiniLM cross-encoder reranker. Benchmarked on LegalBench-RAG
-    # and ACORD — see results/ for full ablation study.
-    # Rollback: acas-rag-api:store-error-receipt-fix-20261222T120256Z
-    image: acas-rag-api:bge-ce-reranker-20261224T170738Z
-    pull_policy: never
+    # BGE-M3 + cross-encoder reranker stack.
+    # Built from the upstream RAG API base image with our overlay patch
+    # (reranking in /query and /query_multiple, empty-ingestion guard,
+    # store-error-receipt fix). See integrations/rag-api/Dockerfile.
+    build:
+      context: ./integrations/rag-api
+      dockerfile: Dockerfile
     # Embedding/reranker config is in integrations/compose.bge-reranker.yaml
     environment:
       OPENAI_API_KEY: ""
